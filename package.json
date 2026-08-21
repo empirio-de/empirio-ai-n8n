@@ -1,6 +1,6 @@
 {
   "name": "@empirio-ai/n8n-nodes-empirio-ai",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "n8n community nodes for empirio.ai: build, publish and analyse surveys, and trigger workflows on every new survey response.",
   "license": "MIT",
   "publishConfig": {
