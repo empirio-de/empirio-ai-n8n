@@ -1,0 +1,10 @@
+node_modules
+dist
+*.tsbuildinfo
+.eslintcache
+.env*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx

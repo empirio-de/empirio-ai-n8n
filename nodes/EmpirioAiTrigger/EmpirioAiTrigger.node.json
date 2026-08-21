@@ -1,0 +1,18 @@
+{
+	"node": "@empirio-ai/n8n-nodes-empirio-ai.empirioAiTrigger",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Analytics", "Marketing & Content"],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://www.empirio.ai/help/integrations"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://www.empirio.ai/help/integrations"
+			}
+		]
+	}
+}

@@ -1,0 +1,73 @@
+{
+  "name": "@empirio-ai/n8n-nodes-empirio-ai",
+  "version": "0.1.0",
+  "description": "n8n community nodes for empirio.ai: build, publish and analyse surveys, and trigger workflows on every new survey response.",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://www.empirio.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/empirio-de/empirio-ai-n8n.git"
+  },
+  "bugs": {
+    "url": "https://github.com/empirio-de/empirio-ai-n8n/issues"
+  },
+  "author": {
+    "name": "empirio",
+    "email": "support@empirio.de",
+    "url": "https://www.empirio.ai"
+  },
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "n8n-node",
+    "empirio",
+    "survey",
+    "surveys",
+    "questionnaire",
+    "feedback",
+    "market-research"
+  ],
+  "scripts": {
+    "build": "n8n-node build",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "release": "n8n-node release",
+    "prepublishOnly": "n8n-node prerelease"
+  },
+  "files": [
+    "dist/credentials",
+    "dist/icons",
+    "dist/nodes"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/EmpirioAiApi.credentials.js",
+      "dist/credentials/EmpirioAiOAuth2Api.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/EmpirioAi/EmpirioAi.node.js",
+      "dist/nodes/EmpirioAiTrigger/EmpirioAiTrigger.node.js"
+    ]
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "0.45.3",
+    "@types/node": "22.19.17",
+    "eslint": "9.39.4",
+    "prettier": "3.9.6",
+    "release-it": "21.0.2",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

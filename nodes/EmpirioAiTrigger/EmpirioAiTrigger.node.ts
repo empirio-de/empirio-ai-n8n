@@ -1,0 +1,348 @@
+import {
+	NodeApiError,
+	NodeConnectionTypes,
+	NodeOperationError,
+	type IDataObject,
+	type IHookFunctions,
+	type JsonObject,
+	type INodeType,
+	type INodeTypeDescription,
+	type IWebhookFunctions,
+	type IWebhookResponseData,
+} from 'n8n-workflow';
+
+import { CREDENTIAL_TYPES } from '../shared/constants';
+import { searchSurveys, surveyLocator } from '../EmpirioAi/SurveyLocator';
+import { verifyWebhookSignature } from '../shared/signature';
+import { empirioApiRequest, toSurveyId } from '../shared/transport';
+
+interface RegisteredWebhook {
+	id: string;
+	endpoint_url: string;
+}
+
+/** Shape of the delivery empirio POSTs to the trigger URL. */
+interface DeliveryBody {
+	event?: string;
+	delivery_id?: string;
+	survey_id?: string;
+	survey_title?: string;
+	responded_at?: string;
+	response?: {
+		response_id?: string;
+		duration_seconds?: number;
+		response_locale?: string;
+		ended_by_logic?: boolean;
+		answers_flat?: IDataObject;
+	};
+}
+
+/** Read the webhook ID persisted for this node, if there is one. */
+function storedWebhookId(webhookData: IDataObject): string | undefined {
+	return typeof webhookData.webhookId === 'string' && webhookData.webhookId.length > 0
+		? webhookData.webhookId
+		: undefined;
+}
+
+/** Read the signing secret persisted for this node, if there is one. */
+function storedSecret(webhookData: IDataObject): string | undefined {
+	return typeof webhookData.secret === 'string' && webhookData.secret.length > 0
+		? webhookData.secret
+		: undefined;
+}
+
+/**
+ * Fetch a fresh signing secret for an existing webhook.
+ *
+ * empirio returns a webhook's secret exactly once, when the webhook is created.
+ * When a workflow's stored secret is gone — the workflow was imported, the
+ * static data was reset, or the webhook already existed on the survey — there
+ * is no way to read the old secret back, so the only way to reach a state where
+ * deliveries can be verified again is to rotate it.
+ */
+async function rotateSecret(context: IHookFunctions, webhookId: string): Promise<string> {
+	const rotated = await empirioApiRequest.call(
+		context,
+		'POST',
+		`/webhooks/${webhookId}/rotate-secret`,
+	);
+
+	const secret = rotated.secret;
+	if (typeof secret !== 'string' || secret.length === 0) {
+		throw new NodeApiError(context.getNode(), rotated as unknown as JsonObject, {
+			message: 'Empirio did not return a webhook signing secret',
+			description:
+				'Without a signing secret the trigger cannot verify deliveries. Try activating the workflow again.',
+		});
+	}
+
+	return secret;
+}
+
+export class EmpirioAiTrigger implements INodeType {
+	description: INodeTypeDescription = {
+		displayName: 'empirio.ai Trigger',
+		name: 'empirioAiTrigger',
+		icon: { light: 'file:../../icons/empirio.svg', dark: 'file:../../icons/empirio.dark.svg' },
+		group: ['trigger'],
+		version: 1,
+		subtitle: 'Survey response submitted',
+		description: 'Starts the workflow when a response is submitted to an empirio survey',
+		defaults: {
+			name: 'Empirio Trigger',
+		},
+		inputs: [],
+		outputs: [NodeConnectionTypes.Main],
+		credentials: [
+			{
+				name: CREDENTIAL_TYPES.apiKey,
+				required: true,
+				displayOptions: { show: { authentication: ['apiKey'] } },
+			},
+			{
+				name: CREDENTIAL_TYPES.oauth2,
+				required: true,
+				displayOptions: { show: { authentication: ['oAuth2'] } },
+			},
+		],
+		webhooks: [
+			{
+				name: 'default',
+				httpMethod: 'POST',
+				responseMode: 'onReceived',
+				path: 'webhook',
+			},
+		],
+		properties: [
+			{
+				displayName: 'Authentication',
+				name: 'authentication',
+				type: 'options',
+				options: [
+					{
+						name: 'API Key',
+						value: 'apiKey',
+					},
+					{
+						name: 'OAuth2',
+						value: 'oAuth2',
+					},
+				],
+				default: 'apiKey',
+			},
+			surveyLocator,
+			{
+				displayName: 'Output',
+				name: 'output',
+				type: 'options',
+				options: [
+					{
+						name: 'Flat Answers',
+						value: 'flat',
+						description:
+							'One item per response holding the label-resolved answers keyed by question ID, together with the response metadata',
+					},
+					{
+						name: 'Full Payload',
+						value: 'full',
+						description:
+							'One item per response holding the complete delivery, including the per-cell answers array',
+					},
+				],
+				default: 'flat',
+				description: 'Shape of the emitted item',
+			},
+			{
+				displayName: 'Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add option',
+				default: {},
+				options: [
+					{
+						displayName: 'Label',
+						name: 'label',
+						type: 'string',
+						default: '',
+						placeholder: 'e.g. Ship responses to the CRM',
+						description:
+							'Name shown for this webhook in the empirio dashboard. Defaults to the workflow name.',
+					},
+				],
+			},
+		],
+	};
+
+	methods = {
+		listSearch: {
+			searchSurveys,
+		},
+	};
+
+	webhookMethods = {
+		default: {
+			/**
+			 * Recognise a registration that already exists on the survey.
+			 *
+			 * Also recovers after the node's static data was lost, by matching the
+			 * registered `endpoint_url` against this node's own webhook URL.
+			 */
+			async checkExists(this: IHookFunctions): Promise<boolean> {
+				const webhookUrl = this.getNodeWebhookUrl('default');
+				if (webhookUrl === undefined) {
+					return false;
+				}
+
+				const webhookData = this.getWorkflowStaticData('node');
+				const surveyId = toSurveyId(
+					this,
+					this.getNodeParameter('surveyId', undefined, { extractValue: true }),
+				);
+
+				const response = await empirioApiRequest.call(
+					this,
+					'GET',
+					`/surveys/${surveyId}/webhooks`,
+				);
+				const registered = (response.webhooks ?? []) as RegisteredWebhook[];
+				const match = registered.find((webhook) => webhook.endpoint_url === webhookUrl);
+
+				if (match === undefined) {
+					return false;
+				}
+
+				// A registration exists for this URL, but without a stored secret
+				// this node cannot verify anything it receives. Report "not
+				// registered" and let `create` adopt it: rotating here would be a
+				// destructive write from what n8n calls as a probe, and it would
+				// invalidate the secret held by whoever registered the URL first.
+				// That is reachable — exporting and re-importing a workflow keeps
+				// the node's webhook ID (so the callback URL is identical) but not
+				// its static data, so the copy would silently take over the
+				// original's deliveries.
+				if (storedSecret(webhookData) === undefined) {
+					return false;
+				}
+
+				webhookData.webhookId = match.id;
+				return true;
+			},
+
+			async create(this: IHookFunctions): Promise<boolean> {
+				const webhookUrl = this.getNodeWebhookUrl('default');
+				if (webhookUrl === undefined) {
+					throw new NodeOperationError(
+						this.getNode(),
+						'n8n did not provide a webhook URL for this node',
+					);
+				}
+
+				const webhookData = this.getWorkflowStaticData('node');
+				const surveyId = toSurveyId(
+					this,
+					this.getNodeParameter('surveyId', undefined, { extractValue: true }),
+				);
+				const options = this.getNodeParameter('options', {}) as { label?: string };
+				const label = options.label?.trim();
+
+				const response = await empirioApiRequest.call(
+					this,
+					'POST',
+					`/surveys/${surveyId}/webhooks`,
+					{
+						endpoint_url: webhookUrl,
+						label: label !== undefined && label.length > 0 ? label : this.getWorkflow().name,
+						managed_by: 'n8n',
+					},
+				);
+
+				const webhook = response.webhook as RegisteredWebhook | undefined;
+				if (webhook?.id === undefined) {
+					throw new NodeApiError(this.getNode(), response as unknown as JsonObject, {
+						message: 'Empirio did not return a webhook ID',
+					});
+				}
+
+				webhookData.webhookId = webhook.id;
+				webhookData.secret =
+					typeof response.secret === 'string' && response.secret.length > 0
+						? response.secret
+						: // `already_exists` — the secret of the existing registration was
+							// only handed out once, so rotate to get one this node can verify with.
+							await rotateSecret(this, webhook.id);
+
+				return true;
+			},
+
+			async delete(this: IHookFunctions): Promise<boolean> {
+				const webhookData = this.getWorkflowStaticData('node');
+				const webhookId = storedWebhookId(webhookData);
+
+				if (webhookId === undefined) {
+					return true;
+				}
+
+				await empirioApiRequest.call(this, 'DELETE', `/webhooks/${webhookId}`);
+
+				delete webhookData.webhookId;
+				delete webhookData.secret;
+
+				return true;
+			},
+		},
+	};
+
+	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
+		const webhookData = this.getWorkflowStaticData('node');
+		const secret = storedSecret(webhookData);
+
+		if (secret === undefined) {
+			throw new NodeOperationError(
+				this.getNode(),
+				'No webhook signing secret is stored for this trigger',
+				{
+					description:
+						'Deactivate and activate the workflow again so the trigger re-registers its webhook with empirio.',
+				},
+			);
+		}
+
+		const headers = this.getHeaderData() as IDataObject;
+		const request = this.getRequestObject();
+
+		if (!verifyWebhookSignature(request.rawBody, headers['x-empirio-signature'], secret)) {
+			// Answer 401 rather than dropping the delivery silently. empirio treats
+			// any 2xx as delivered and never retries, so a 200 here would discard
+			// the response for good — and if this node's stored secret ever falls
+			// out of step with the registration, *every* delivery would vanish
+			// while both empirio and n8n reported a healthy connection. A 401 makes
+			// empirio retry and then surface a failed delivery, which is the signal
+			// the user needs.
+			this.getResponseObject().status(401).json({ message: 'Invalid signature' });
+			return { noWebhookResponse: true };
+		}
+
+		const body = this.getBodyData() as DeliveryBody;
+		const output = this.getNodeParameter('output') as string;
+		const response = body.response ?? {};
+
+		const json: IDataObject =
+			output === 'flat'
+				? {
+						delivery_id: body.delivery_id,
+						survey_id: body.survey_id,
+						survey_title: body.survey_title,
+						responded_at: body.responded_at,
+						response_id: response.response_id,
+						response_locale: response.response_locale,
+						duration_seconds: response.duration_seconds,
+						ended_by_logic: response.ended_by_logic,
+						...(response.answers_flat ?? {}),
+					}
+				: (body as IDataObject);
+
+		return {
+			workflowData: [this.helpers.returnJsonArray(json)],
+		};
+	}
+}
