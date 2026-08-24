@@ -19,6 +19,8 @@ export interface MockContextOptions {
 	staticData?: IDataObject;
 	webhookUrl?: string | undefined;
 	workflowName?: string;
+	/** Credential fields the code under test reads, notably `baseUrl`. */
+	credentials?: IDataObject;
 	respond?: Responder;
 }
 
@@ -49,7 +51,7 @@ export function createMockContext(options: MockContextOptions = {}): MockContext
 			name in parameters ? parameters[name] : fallback,
 		getWorkflow: () => ({ name: options.workflowName ?? 'Survey workflow' }),
 		getNode: () => ({ name: 'empirio.ai Trigger', type: '@empirio-ai/n8n-nodes-empirio-ai.empirioAiTrigger' }),
-		getCredentials: async () => ({}),
+		getCredentials: async () => options.credentials ?? {},
 		helpers: {
 			httpRequestWithAuthentication: async (
 				credentialType: string,

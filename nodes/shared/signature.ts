@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-/** Prefix empirio uses in the `X-Empirio-Signature` header. */
+/** Prefix empirio.ai uses in the `X-Empirio-Signature` header. */
 const SIGNATURE_PREFIX = 'sha256=';
 
 /** A signature is a lower-case hex SHA-256 digest, so exactly 64 hex characters. */
@@ -9,7 +9,7 @@ const HEX_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 /**
  * Verify the `X-Empirio-Signature` header of an incoming webhook delivery.
  *
- * empirio signs the **raw** request body with the webhook's signing secret:
+ * empirio.ai signs the **raw** request body with the webhook's signing secret:
  * `sha256=<hex HMAC-SHA256(rawBody, secret)>`. Re-serialising the parsed body
  * would change the byte sequence (key order, whitespace, unicode escaping) and
  * produce a different digest, so the raw bytes must be passed in unmodified.

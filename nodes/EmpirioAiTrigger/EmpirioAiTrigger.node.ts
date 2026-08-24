@@ -70,7 +70,7 @@ async function rotateSecret(context: IHookFunctions, webhookId: string): Promise
 	const secret = rotated.secret;
 	if (typeof secret !== 'string' || secret.length === 0) {
 		throw new NodeApiError(context.getNode(), rotated as unknown as JsonObject, {
-			message: 'Empirio did not return a webhook signing secret',
+			message: 'empirio.ai did not return a webhook signing secret',
 			description:
 				'Without a signing secret the trigger cannot verify deliveries. Try activating the workflow again.',
 		});
@@ -87,9 +87,9 @@ export class EmpirioAiTrigger implements INodeType {
 		group: ['trigger'],
 		version: 1,
 		subtitle: 'Survey response submitted',
-		description: 'Starts the workflow when a response is submitted to an empirio survey',
+		description: 'Starts the workflow when a response is submitted to an empirio.ai survey',
 		defaults: {
-			name: 'Empirio Trigger',
+			name: 'empirio.ai Trigger',
 		},
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
@@ -259,7 +259,7 @@ export class EmpirioAiTrigger implements INodeType {
 				const webhook = response.webhook as RegisteredWebhook | undefined;
 				if (webhook?.id === undefined) {
 					throw new NodeApiError(this.getNode(), response as unknown as JsonObject, {
-						message: 'Empirio did not return a webhook ID',
+						message: 'empirio.ai did not return a webhook ID',
 					});
 				}
 

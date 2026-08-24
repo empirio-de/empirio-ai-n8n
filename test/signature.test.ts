@@ -18,7 +18,7 @@ const DELIVERY = {
 		duration_seconds: 187,
 		response_locale: 'de-DE',
 		ended_by_logic: false,
-		answers: [{ question_id: 'q-1', question_title: 'Color?', question_type: 'multiple-choice', value: 'Blue' }],
+		answers: [{ question_id: 'q-1', question_title: 'Color?', question_type: 'single-choice', value: 'Blue' }],
 		answers_flat: { 'q-1': 'Blue' },
 	},
 };

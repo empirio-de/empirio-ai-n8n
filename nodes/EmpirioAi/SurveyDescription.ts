@@ -2,10 +2,12 @@ import type { INodeProperties } from 'n8n-workflow';
 
 import {
 	applySurveyOutputSelection,
-	parseJsonIntoBody,
+	buildQuestionsIntoBody,
+	requireTitleInManualMode,
 	setIdempotencyKey,
 } from './GenericFunctions';
 import { getOffsetPaginator } from './Pagination';
+import { questionEntryFields } from './QuestionBuilder';
 import { surveyLocator } from './SurveyLocator';
 
 
@@ -46,7 +48,8 @@ export const surveyOperations: INodeProperties[] = [
 				description: 'Create a new survey draft',
 				routing: {
 					request: { method: 'POST', url: '/surveys' },
-					send: { preSend: [setIdempotencyKey] },
+					// Validate before setIdempotencyKey so a rejected run doesn't burn a key.
+					send: { preSend: [requireTitleInManualMode, setIdempotencyKey] },
 					output: unwrapData,
 				},
 			},
@@ -331,26 +334,97 @@ export const surveyFields: INodeProperties[] = [
 		routing: { send: { type: 'body', property: 'ai_prompt' } },
 		description: 'What the generated survey should cover',
 	},
+	// Two definitions of the same parameter, gated on Mode, because `required`
+	// cannot be conditional: a title is mandatory when the content is written by
+	// hand, and optional when a model generates one. Their displayOptions are
+	// disjoint, so exactly one is ever shown.
 	{
 		displayName: 'Title',
 		name: 'title',
 		type: 'string',
 		default: '',
-		displayOptions: { show: { resource: ['survey'], operation: ['create'] } },
+		required: true,
+		displayOptions: {
+			show: { resource: ['survey'], operation: ['create'], mode: ['manual'] },
+		},
 		placeholder: 'e.g. Customer Satisfaction Q1',
 		routing: { send: { type: 'body', property: 'metadata.title', value: '={{$value || undefined}}' } },
 		description: 'Title shown to respondents and in the dashboard',
 	},
 	{
+		displayName: 'Title',
+		name: 'title',
+		type: 'string',
+		default: '',
+		displayOptions: {
+			show: { resource: ['survey'], operation: ['create'], mode: ['ai'] },
+		},
+		placeholder: 'e.g. Customer Satisfaction Q1',
+		routing: { send: { type: 'body', property: 'metadata.title', value: '={{$value || undefined}}' } },
+		description: 'Overrides the generated title. Leave empty to keep the one the model writes.',
+	},
+	{
 		displayName: 'Questions',
-		name: 'questions',
-		type: 'json',
-		default: '[]',
-		required: true,
+		name: 'questionInput',
+		type: 'options',
+		options: [
+			{
+				name: 'Builder',
+				value: 'builder',
+				description: 'Assemble the questions from typed fields',
+			},
+			{
+				name: 'JSON',
+				value: 'json',
+				description: 'Send a raw question array, for generated or copied content',
+			},
+		],
+		default: 'builder',
 		displayOptions: {
 			show: { resource: ['survey'], operation: ['create'], mode: ['manual'] },
 		},
-		routing: { send: { preSend: [parseJsonIntoBody('questions', 'questions')] } },
+		// Both inputs are read by this one preSend, so exactly one of them ends up
+		// on the body no matter which field n8n considers visible.
+		routing: { send: { preSend: [buildQuestionsIntoBody] } },
+		description: 'How the questions are entered',
+	},
+	{
+		displayName: 'Question List',
+		name: 'questionsBuilder',
+		type: 'fixedCollection',
+		typeOptions: { multipleValues: true, sortable: true },
+		placeholder: 'Add Question',
+		default: {},
+		displayOptions: {
+			show: {
+				resource: ['survey'],
+				operation: ['create'],
+				mode: ['manual'],
+				questionInput: ['builder'],
+			},
+		},
+		description: 'The questions of the survey, in the order respondents see them',
+		options: [
+			{
+				name: 'question',
+				displayName: 'Question',
+				values: questionEntryFields,
+			},
+		],
+	},
+	{
+		displayName: 'Questions (JSON)',
+		name: 'questions',
+		type: 'json',
+		default: '[]',
+		displayOptions: {
+			show: {
+				resource: ['survey'],
+				operation: ['create'],
+				mode: ['manual'],
+				questionInput: ['json'],
+			},
+		},
 		description:
 			'Array of question objects. Each needs a "type" and a "question" text plus the fields of that question type.',
 	},

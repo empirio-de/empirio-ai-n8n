@@ -10,7 +10,7 @@ The package contains two nodes:
 | **empirio.ai** | Action | Create, update, publish, duplicate and delete surveys; read responses, aggregates, cross-tabulations, question catalogs, statistics and exports |
 | **empirio.ai Trigger** | Trigger | Runs the workflow whenever a response is submitted, delivered over a signed webhook |
 
-[Installation](#installation) · [Credentials](#credentials) · [Empirio node](#empirio-node) ·
+[Installation](#installation) · [Credentials](#credentials) · [empirio.ai node](#empirio.ai-node) ·
 [empirio.ai Trigger](#empirioai-trigger) · [Self-hosted and Cloud](#self-hosted-and-cloud) ·
 [Rate limits](#rate-limits-and-idempotency) · [Compatibility](#compatibility)
 
@@ -36,7 +36,7 @@ Restart n8n afterwards.
 
 ## Requirements
 
-- An empirio account on the **Pro** or **Enterprise** plan. The platform API and webhooks are
+- An empirio.ai account on the **Pro** or **Enterprise** plan. The platform API and webhooks are
   gated to those plans. The credential test is the one call allowed on every plan, so a
   credential on a lower plan still validates — the operations then fail with `plan_required`.
 - n8n 1.x or later.
@@ -47,23 +47,23 @@ Both nodes offer the same two authentication methods through an **Authentication
 whichever suits the deployment — an API key is the fastest to set up, OAuth2 avoids storing a
 long-lived key.
 
-### Empirio API (API key)
+### empirio.ai API (API key)
 
 1. Sign in at [empirio.ai](https://www.empirio.ai) and open **Integrations**.
 2. Under **REST API**, create a key. The key is shown once — copy it right away.
-3. In n8n, create an **Empirio API** credential and paste the key into **API Key**.
+3. In n8n, create an **empirio.ai API** credential and paste the key into **API Key**.
 
-### Empirio OAuth2 API
+### empirio.ai OAuth2 API
 
-empirio supports confidential OAuth clients, and every n8n instance registers its own. This is why
+empirio.ai supports confidential OAuth clients, and every n8n instance registers its own. This is why
 the flow works even though the redirect URL depends on your n8n host.
 
-1. In n8n, create an **Empirio OAuth2 API** credential. n8n shows an **OAuth Redirect URL** at the
+1. In n8n, create an **empirio.ai OAuth2 API** credential. n8n shows an **OAuth Redirect URL** at the
    top of the credential — copy it. It looks like
    `https://<your-n8n-host>/rest/oauth2-credential/callback`.
 2. Sign in at [empirio.ai](https://www.empirio.ai), open **Integrations** and go to **OAuth
    clients**.
-3. Create a client and paste the copied redirect URL into **Redirect URIs**. empirio shows the
+3. Create a client and paste the copied redirect URL into **Redirect URIs**. empirio.ai shows the
    **Client ID** and **Client secret** once — copy both.
 4. Back in n8n, paste them into **Client ID** and **Client Secret**, then click **Connect my
    account** and approve the consent screen.
@@ -79,7 +79,7 @@ The credential uses the authorization code flow with PKCE (S256) and requests th
 Both credential types have a built-in test that calls `GET /me`. Click **Save** and n8n reports
 whether the connection works, which plan the account is on and which scopes the token carries.
 
-## Empirio node
+## empirio.ai node
 
 Choose a **Resource**, then an **Operation**. Surveys are picked from a searchable dropdown, or
 addressed by survey URL or ID.
@@ -108,7 +108,7 @@ its context for no gain.
 `Get Questions` and `Get Stats` call endpoints that sit under `/responses/` in the REST API but
 describe the survey rather than individual responses, which is why they live here.
 
-`Create` and `Update` both accept an `AI` mode, where empirio generates the change from a prompt,
+`Create` and `Update` both accept an `AI` mode, where empirio.ai generates the change from a prompt,
 and a `Manual` mode, where the node sends exactly what you give it. Manual mode takes the deeply
 structured sections — questions, question operations, option operations, logic rules, settings and
 translations — as JSON, so they can be built with expressions from earlier nodes.
@@ -133,8 +133,8 @@ selected, so you never have to look up a question ID by hand.
 
 The trigger registers a webhook on the selected survey when the workflow is activated, and removes
 it again when the workflow is deactivated. Every delivery is signed with a per-webhook secret, and
-the trigger verifies the `X-Empirio-Signature` HMAC before it emits anything. A delivery with a
-missing or wrong signature is answered with **HTTP 401** and never starts the workflow. empirio
+the trigger verifies the `X-empirio.ai-Signature` HMAC before it emits anything. A delivery with a
+missing or wrong signature is answered with **HTTP 401** and never starts the workflow. empirio.ai
 treats any 2xx as delivered, so answering 401 is what makes it retry and then surface a failed
 delivery — a silent 200 would discard the response and leave both sides reporting success.
 
@@ -148,24 +148,24 @@ delivery — a silent 200 would discard the response and leave both sides report
   CSV export layout (one entry per checkbox option, matrix row, rank position and free-text
   companion).
 
-**Options → Label** sets the name shown for the webhook in the empirio dashboard. It defaults to the
+**Options → Label** sets the name shown for the webhook in the empirio.ai dashboard. It defaults to the
 workflow name.
 
 Question IDs are stable for the lifetime of a survey. Inserting, removing or reordering questions
 never shifts an existing ID, so a mapping you build once keeps working, and the same ID also
-identifies the question in the Empirio node's analytics operations.
+identifies the question in the empirio.ai node's analytics operations.
 
 ### Recovering a lost registration
 
 If a workflow is imported, duplicated or restored, n8n may no longer hold the webhook state. On the
 next activation the trigger looks up the survey's webhooks, matches its own callback URL and adopts
-the existing registration. Because empirio hands out a webhook's signing secret only once, the
+the existing registration. Because empirio.ai hands out a webhook's signing secret only once, the
 trigger rotates the secret in that case so it can verify deliveries again. Rotating affects only
 this registration — other webhooks on the survey are untouched.
 
 ## Self-hosted and Cloud
 
-empirio only delivers to endpoints it can reach:
+empirio.ai only delivers to endpoints it can reach:
 
 - The endpoint must be **HTTPS**. Plain `http://` URLs are rejected.
 - Endpoints resolving to **private or loopback addresses are rejected**, so `localhost` and
@@ -175,15 +175,15 @@ empirio only delivers to endpoints it can reach:
 setup.
 
 **Self-hosted n8n** needs a publicly reachable HTTPS host name. Set `WEBHOOK_URL` to that public URL
-so n8n hands the correct address to empirio, and put a TLS-terminating reverse proxy or tunnel in
+so n8n hands the correct address to empirio.ai, and put a TLS-terminating reverse proxy or tunnel in
 front of the instance. During local development, `n8n` started through a tunnel works as well.
 
-The Empirio node itself has no such requirement — it makes outbound calls only and works on any n8n
+The empirio.ai node itself has no such requirement — it makes outbound calls only and works on any n8n
 instance with internet access.
 
 ## Rate limits and idempotency
 
-The empirio API allows 60 read and 20 write requests per minute per token. When a limit is hit the
+The empirio.ai API allows 60 read and 20 write requests per minute per token. When a limit is hit the
 API answers `429` with a `Retry-After` header; enable **Retry On Fail** on the node to have n8n back
 off and try again.
 

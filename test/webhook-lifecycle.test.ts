@@ -82,6 +82,30 @@ describe('EmpirioTrigger checkExists', () => {
 });
 
 describe('EmpirioTrigger create', () => {
+	// The action node routes through `{{ $credentials.baseUrl }}`. This helper
+	// used a constant instead, so a credential pointing anywhere but the default
+	// host registered its webhook against production while the operations talked
+	// to the host the credential named — visible only when the two differ.
+	// The host is deliberately fictional: this package is mirrored to a public
+	// repository, and scripts/audit-public-snapshot.mjs rejects any real internal
+	// host. The test only needs a base URL that differs from the default.
+	it('registers against the base URL the credential names', async () => {
+		const { context, requests } = createMockContext({
+			parameters: baseParameters,
+			credentials: { baseUrl: 'https://platform.example.com/rest/v1' },
+			respond: () => ({
+				ok: true,
+				data: { webhook: registration(WEBHOOK_URL), secret: SECRET, already_exists: false },
+			}),
+		});
+
+		await expect(hooks.create.call(context)).resolves.toBe(true);
+
+		expect(requests[0].options.url).toBe(
+			`https://platform.example.com/rest/v1/surveys/${SURVEY_ID}/webhooks`,
+		);
+	});
+
 	it('registers the node webhook URL and stores the returned secret', async () => {
 		const { context, staticData, requests } = createMockContext({
 			parameters: baseParameters,

@@ -4,6 +4,7 @@ import { EmpirioAi } from '../nodes/EmpirioAi/EmpirioAi.node';
 import { getOffsetPaginator } from '../nodes/EmpirioAi/Pagination';
 import {
 	applySurveyOutputSelection,
+	buildQuestionsIntoBody,
 	parseJsonIntoBody,
 	setIdempotencyKey,
 } from '../nodes/EmpirioAi/GenericFunctions';
@@ -386,5 +387,173 @@ describe('getOffsetPaginator', () => {
 
 		expect(items).toHaveLength(0);
 		expect(makeRoutingRequest).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('buildQuestionsIntoBody', () => {
+	/** A context whose `getNodeParameter` serves the builder parameters. */
+	function builderContext(entries: unknown[], overrides: Record<string, unknown> = {}) {
+		const parameters: Record<string, unknown> = {
+			questionInput: 'builder',
+			questionsBuilder: { question: entries },
+			questions: '',
+			...overrides,
+		};
+		return {
+			getNodeParameter: (name: string, fallback?: unknown) =>
+				name in parameters ? parameters[name] : fallback,
+			getNode: () => ({ name: 'empirio.ai' }),
+		};
+	}
+
+	const call = async (context: unknown, body: Record<string, unknown> = { mode: 'manual' }) =>
+		await buildQuestionsIntoBody.call(context as never, { body } as never);
+
+	it('never sends `min`, which the API assigns itself', async () => {
+		// The API rejects the key outright — "min is assigned by the server and
+		// must not be sent" (server/_shared/question-schema.ts). The node used to
+		// helpfully send the 1 the server would have chosen anyway, which failed
+		// the whole create for every rating and scale question.
+		const context = builderContext([
+			{ type: 'rating', question: 'How was it?', max: 5 },
+			{ type: 'scale', question: 'How likely?', max: 10 },
+		]);
+
+		const request = await call(context);
+		const questions = (request.body as { questions: Record<string, unknown>[] }).questions;
+
+		expect(questions).toHaveLength(2);
+		for (const question of questions) {
+			expect(question).not.toHaveProperty('min');
+		}
+	});
+
+	it('sends only the fields the chosen type supports', async () => {
+		// Every entry carries a `max` of 5 and an empty option list whether or not
+		// the type takes them; the API answers 400 for the ones it does not.
+		const options = await call(
+			builderContext([
+				{
+					type: 'text',
+					question: 'Your name?',
+					required: true,
+					max: 5,
+					answerOptions: { entry: [{ label: 'stray' }] },
+					scaleLabelMin: 'Not at all',
+				},
+			]),
+		);
+
+		expect((options.body as Record<string, unknown>).questions).toEqual([
+			{ type: 'text', question: 'Your name?', required: true },
+		]);
+	});
+
+	it('turns the option list into plain labels and keeps the choice fields', async () => {
+		const options = await call(
+			builderContext([
+				{
+					type: 'single-choice',
+					question: 'Which channel?',
+					answerOptions: { entry: [{ label: 'Email' }, { label: ' Phone ' }, { label: '  ' }] },
+					allowOther: true,
+					randomizeOptions: true,
+				},
+			]),
+		);
+
+		expect((options.body as Record<string, unknown>).questions).toEqual([
+			{
+				type: 'single-choice',
+				question: 'Which channel?',
+				options: ['Email', 'Phone'],
+				allowOther: true,
+				randomizeOptions: true,
+			},
+		]);
+	});
+
+	it('sends max but never min, for a star rating as for thumbs', async () => {
+		// `min` used to be filled in with the 1 the server would have picked. The
+		// server now rejects the key outright, so sending it failed the create.
+		const rating = await call(
+			builderContext([{ type: 'rating', question: 'How was it?', max: 5 }]),
+		);
+		expect((rating.body as Record<string, unknown>).questions).toEqual([
+			{ type: 'rating', question: 'How was it?', max: 5 },
+		]);
+
+		const thumbs = await call(builderContext([{ type: 'thumbs', question: 'Helpful?', max: 2 }]));
+		expect((thumbs.body as Record<string, unknown>).questions).toEqual([
+			{ type: 'thumbs', question: 'Helpful?', max: 2 },
+		]);
+	});
+
+	it('carries scale labels only on a number rating', async () => {
+		const scale = await call(
+			builderContext([
+				{ type: 'scale', question: 'Confidence?', max: 10, scaleLabelMin: 'Low', scaleLabelMax: 'High' },
+			]),
+		);
+		expect((scale.body as Record<string, unknown>).questions).toEqual([
+			{
+				type: 'scale',
+				question: 'Confidence?',
+				max: 10,
+				// `scaleLabels.min` is the label text and stays; the numeric `min`
+				// is the one the server refuses to accept.
+				scaleLabels: { min: 'Low', max: 'High' },
+			},
+		]);
+	});
+
+	it('puts text-rating labels into matrixColumns, not options', async () => {
+		const options = await call(
+			builderContext([
+				{
+					type: 'text-rating',
+					question: 'Rate the support',
+					matrixColumns: { entry: [{ label: 'Poor' }, { label: 'Great' }] },
+					answerOptions: { entry: [{ label: 'ignored' }] },
+				},
+			]),
+		);
+
+		expect((options.body as Record<string, unknown>).questions).toEqual([
+			{ type: 'text-rating', question: 'Rate the support', matrixColumns: ['Poor', 'Great'] },
+		]);
+	});
+
+	it('refuses a choice question with a single option, naming it', async () => {
+		await expect(
+			call(
+				builderContext([
+					{ type: 'dropdown', question: 'Team?', answerOptions: { entry: [{ label: 'Sales' }] } },
+				]),
+			),
+		).rejects.toThrow(/Question 1 \(Dropdown\).*two answer options/);
+	});
+
+	it('refuses a question without text', async () => {
+		await expect(call(builderContext([{ type: 'text', question: '  ' }]))).rejects.toThrow(
+			/needs question text/,
+		);
+	});
+
+	it('sends the raw array when the input is set to JSON', async () => {
+		const options = await call(
+			builderContext([], {
+				questionInput: 'json',
+				questions: '[{"type":"text","question":"From JSON"}]',
+			}),
+		);
+
+		expect((options.body as Record<string, unknown>).questions).toEqual([
+			{ type: 'text', question: 'From JSON' },
+		]);
+	});
+
+	it('asks for a question when neither input holds anything', async () => {
+		await expect(call(builderContext([]))).rejects.toThrow(/at least one question/);
 	});
 });

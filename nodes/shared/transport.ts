@@ -37,7 +37,7 @@ export function unwrapEnvelope(response: unknown): IDataObject {
 }
 
 /**
- * Perform an authenticated request against the empirio REST API.
+ * Perform an authenticated request against the empirio.ai REST API.
  *
  * Used by the trigger node's webhook lifecycle and by the option loaders. The
  * action node routes its requests declaratively and does not go through here.
@@ -52,6 +52,17 @@ export async function empirioApiRequest(
 	const authentication = this.getNodeParameter('authentication') as string;
 	const credentialType = credentialTypeFor(authentication);
 
+	// The action node routes declaratively through `{{ $credentials.baseUrl }}`.
+	// This helper has to read the same field rather than the constant, or the
+	// two halves of the package disagree about where the API lives: the trigger
+	// would register its webhook against the default host while the operations
+	// talk to the one the credential names.
+	const credentials = await this.getCredentials(credentialType);
+	const baseUrl =
+		typeof credentials.baseUrl === 'string' && credentials.baseUrl.length > 0
+			? credentials.baseUrl.replace(/\/+$/, '')
+			: REST_BASE_URL;
+
 	const headers: IDataObject = { Accept: 'application/json' };
 	if (method !== 'GET') {
 		// Every write on the REST API requires an idempotency key. The webhook
@@ -62,7 +73,7 @@ export async function empirioApiRequest(
 
 	const options: IHttpRequestOptions = {
 		method,
-		url: `${REST_BASE_URL}${endpoint}`,
+		url: `${baseUrl}${endpoint}`,
 		headers,
 		json: true,
 	};

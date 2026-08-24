@@ -9,6 +9,12 @@ import {
 	type PreSendAction,
 } from 'n8n-workflow';
 
+import { REQUIRED_FIELDS_BY_TYPE } from '../shared/required-fields';
+import {
+	ALLOWED_FIELDS_BY_TYPE,
+	QUESTION_TYPE_OPTIONS,
+} from './QuestionBuilder';
+
 /**
  * Attach the `Idempotency-Key` header every write on the empirio REST API
  * requires.
@@ -221,4 +227,219 @@ export const requireDeleteAllConfirmation: PreSendAction = async function (
 	}
 
 	return requestOptions;
+};
+
+/* ------------------------------------------------------------------------- */
+/*                     Question builder → API question object                */
+/* ------------------------------------------------------------------------- */
+
+/** Pull the labels out of a sortable label list (`{ entry: [{ label }] }`). */
+function labelsOf(value: unknown): string[] {
+	const entries = (value as IDataObject | undefined)?.entry;
+	if (!Array.isArray(entries)) return [];
+	return entries
+		.map((entry) => String((entry as IDataObject).label ?? '').trim())
+		.filter((label) => label.length > 0);
+}
+
+/**
+ * Turn one builder entry into the question object the API expects.
+ *
+ * Filtering against `ALLOWED_FIELDS_BY_TYPE` is the substance here, not a
+ * nicety: the API rejects a question carrying a field its type does not support
+ * (`QUESTION_UNSUPPORTED_FIELDS`), and the form always renders *some* defaults —
+ * a `max` of 5 exists on every entry whether or not the chosen type takes one.
+ * Sending the form's raw values would fail for most types.
+ */
+
+/**
+ * How each list field is checked. The two-option minimum is stricter than the
+ * API, which only demands the key be present: a closed-choice question with one
+ * option is a bug in the workflow, not a survey.
+ */
+const LIST_RULES: Record<string, { min: number; message: string; hint?: string }> = {
+	options: {
+		min: 2,
+		message: 'needs at least two answer options',
+		hint: 'Add them under "Answer Options", one entry per choice.',
+	},
+	matrixRows: { min: 1, message: 'needs at least one row' },
+	matrixColumns: { min: 1, message: 'needs at least one column' },
+};
+
+const TEXT_RATING_HINT = 'Text ratings use columns as their rating labels.';
+
+function questionEntryToApi(
+	this: IExecuteSingleFunctions,
+	entry: IDataObject,
+	index: number,
+): IDataObject {
+	const type = String(entry.type ?? '');
+	const allowed = ALLOWED_FIELDS_BY_TYPE[type];
+	if (allowed === undefined) {
+		throw new NodeOperationError(this.getNode(), 'Unknown question type', {
+			message: `Question ${index + 1} has the unknown type "${type}"`,
+		});
+	}
+
+	const label =
+		QUESTION_TYPE_OPTIONS.find((option) => option.value === type)?.name ?? type;
+	const fail = (message: string, description?: string): never => {
+		throw new NodeOperationError(this.getNode(), 'Incomplete question', {
+			message: `Question ${index + 1} (${label}): ${message}`,
+			description,
+		});
+	};
+
+	const text = String(entry.question ?? '').trim();
+	if (text.length === 0 && type !== 'content') {
+		fail('needs question text');
+	}
+
+	// Everything the form could carry, keyed by the API's own field names. The
+	// allowlist below decides what survives.
+	// A subtitle without `showSubtitle` is stored but never rendered — the survey
+	// templates gate the line on that flag — so the two always travel together.
+	const subtitle = String(entry.subtitle ?? '').trim() || undefined;
+
+	const candidate: IDataObject = {
+		question: text,
+		subtitle,
+		showSubtitle: subtitle === undefined ? undefined : true,
+		required: entry.required === true ? true : undefined,
+		options: labelsOf(entry.answerOptions),
+		matrixRows: labelsOf(entry.matrixRows),
+		matrixColumns: labelsOf(entry.matrixColumns),
+		allowOther: entry.allowOther === true ? true : undefined,
+		randomizeOptions: entry.randomizeOptions === true ? true : undefined,
+		randomizeRows: entry.randomizeRows === true ? true : undefined,
+		minSelections: Number(entry.minSelections) > 0 ? Number(entry.minSelections) : undefined,
+		maxSelections: Number(entry.maxSelections) > 0 ? Number(entry.maxSelections) : undefined,
+		max: Number(entry.max) > 0 ? Number(entry.max) : undefined,
+		// `min` is deliberately never sent. The API assigns the lower bound itself
+		// and rejects the key outright ("min is assigned by the server and must
+		// not be sent" — server/_shared/question-schema.ts), so passing the 1 it
+		// would have used anyway is not harmless: it fails the whole create.
+		content: String(entry.content ?? '').trim() || undefined,
+		privacyCheckboxLabel: String(entry.privacyCheckboxLabel ?? '').trim() || undefined,
+	};
+
+	const scaleMin = String(entry.scaleLabelMin ?? '').trim();
+	const scaleMax = String(entry.scaleLabelMax ?? '').trim();
+	if (scaleMin.length > 0 || scaleMax.length > 0) {
+		candidate.scaleLabels = {
+			...(scaleMin.length > 0 ? { min: scaleMin } : {}),
+			...(scaleMax.length > 0 ? { max: scaleMax } : {}),
+		};
+	}
+
+	for (const field of REQUIRED_FIELDS_BY_TYPE[type] ?? []) {
+		if (field === 'content') {
+			if (candidate.content === undefined) {
+				fail(
+					'needs content text',
+					type === 'privacy'
+						? 'Put the consent text in "Content" — it is what the respondent agrees to.'
+						: undefined,
+				);
+			}
+			continue;
+		}
+
+		const rule = LIST_RULES[field];
+		if (((candidate[field] as string[]) ?? []).length < rule.min) {
+			fail(rule.message, type === 'text-rating' ? TEXT_RATING_HINT : rule.hint);
+		}
+	}
+
+	const question: IDataObject = { type };
+	for (const field of allowed) {
+		const value = candidate[field];
+		if (value === undefined) continue;
+		if (Array.isArray(value) && value.length === 0) continue;
+		question[field] = value;
+	}
+
+	return question;
+}
+
+/**
+ * Put the `questions` array of `survey:create` on the body, from whichever
+ * input the node is set to.
+ *
+ * Both branches live in one preSend rather than one per field, so the outcome
+ * never depends on which of two hidden properties n8n happens to route.
+ *
+ * Older workflows are not handled here but by the node's `@version` gate: n8n
+ * strips undisplayed parameters before execution, so a runtime fallback could
+ * never see the JSON a version-1 node stored. Version 1 defaults the selector
+ * to JSON instead, which keeps those nodes on the path they were built for.
+ */
+export const buildQuestionsIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const withQuestions = (questions: unknown): IHttpRequestOptions => {
+		requestOptions.body = {
+			...((requestOptions.body as IDataObject) ?? {}),
+			questions,
+		};
+		return requestOptions;
+	};
+
+	const rawJson = String(this.getNodeParameter('questions', '') ?? '').trim();
+	const parseJson = (): unknown => {
+		try {
+			return JSON.parse(rawJson);
+		} catch (error) {
+			throw new NodeOperationError(this.getNode(), error as Error, {
+				message: 'The "Questions" parameter must contain valid JSON',
+				description: 'Switch Questions to "Builder" to fill the form instead.',
+			});
+		}
+	};
+
+	if ((this.getNodeParameter('questionInput', 'builder') as string) === 'json') {
+		return rawJson.length === 0 ? requestOptions : withQuestions(parseJson());
+	}
+
+	const raw = this.getNodeParameter('questionsBuilder', {}) as IDataObject;
+	const entries = Array.isArray(raw.question) ? (raw.question as IDataObject[]) : [];
+
+	if (entries.length === 0) {
+		throw new NodeOperationError(this.getNode(), 'No questions', {
+			message: 'A survey needs at least one question',
+			description: 'Add one with the "Add Question" button, or switch Questions to JSON.',
+		});
+	}
+
+	return withQuestions(entries.map((entry, index) => questionEntryToApi.call(this, entry, index)));
+};
+
+/**
+ * `metadata.title` is required when `mode` is `manual`.
+ *
+ * Without this the request goes out and comes back with the API's own wording —
+ * "metadata.title is required in manual mode." A node user has never seen that
+ * path: they filled in a field labelled "Title" and have no reason to know a
+ * REST API sits behind it. Catching it here keeps the message in the node's
+ * vocabulary and saves a round trip that was always going to fail.
+ *
+ * The parameter's own `required: true` already blocks the empty-field case
+ * before the run. It cannot see an expression that evaluates to an empty
+ * string, which is why this stays as the backstop.
+ */
+export const requireTitleInManualMode: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	if ((this.getNodeParameter('mode', 'ai') as string) !== 'manual') return requestOptions;
+
+	const title = String(this.getNodeParameter('title', '') ?? '').trim();
+	if (title.length > 0) return requestOptions;
+
+	throw new NodeOperationError(this.getNode(), 'Title is missing', {
+		message: 'A survey built in Manual mode needs a title',
+		description: 'Fill in the "Title" field, or switch Mode to "AI" to have one generated.',
+	});
 };

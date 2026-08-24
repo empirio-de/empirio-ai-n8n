@@ -14,9 +14,9 @@ export class EmpirioAi implements INodeType {
 		group: ['input'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Create, publish and analyse empirio surveys',
+		description: 'Create surveys and analyze results with empirio.ai',
 		defaults: {
-			name: 'Empirio',
+			name: 'empirio.ai',
 		},
 		usableAsTool: true,
 		inputs: [NodeConnectionTypes.Main],
@@ -70,13 +70,15 @@ export class EmpirioAi implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				options: [
-					{
-						name: 'Response',
-						value: 'response',
-					},
+				// Survey first, not alphabetical: it is where a workflow starts, and
+				// the response operations only make sense once one exists.
 					{
 						name: 'Survey',
 						value: 'survey',
+					},
+					{
+						name: 'Response',
+						value: 'response',
 					},
 				],
 				default: 'survey',
