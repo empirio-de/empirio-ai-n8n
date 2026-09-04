@@ -6,9 +6,9 @@ import { surveyFields } from '../nodes/EmpirioAi/SurveyDescription';
 // A static JSON import, not `readFileSync`: `@n8n/community-nodes/no-restricted-imports`
 // refuses `node:fs`/`node:path`/`node:url` anywhere in the package, because a
 // community node verified for n8n Cloud may not reach the file system — and the
-// rule covers the tests too. Caught by `npm run lint` here, which is the check
-// that gates Cloud verification.
-import openapi from '../../../cli/src/generated/openapi.json' with { type: 'json' };
+// rule covers the tests too. The repository-level parity suite keeps this
+// standalone fixture aligned with the operation catalog.
+import contractInputFixture from './fixtures/contract-inputs.json' with { type: 'json' };
 
 /**
  * Every input an operation accepts is reachable from this node, or the absence
@@ -23,11 +23,11 @@ import openapi from '../../../cli/src/generated/openapi.json' with { type: 'json
  * `surveyId` arrives through a spread of `SurveyLocator`, and the reader lost
  * it without saying so.
  *
- * The expectation comes from `cli/src/generated/openapi.json`, which is
- * generated from the operation catalog and kept fresh by the CLI's own drift
- * guard. It is a committed JSON file imported directly, so the comparison
- * crosses no dependency boundary and no file-system call — the node package may
- * not make one.
+ * The expectation comes from a committed fixture inside this package, so the
+ * public mirror can lint and test without reaching back into the private
+ * monorepo. `scripts/integration-contract-parity.test.ts` compares that fixture
+ * with the operation catalog, while this suite compares it with the real n8n
+ * declaration.
  *
  * The comparison is by the key that reaches the wire, not by the label n8n
  * shows. A parameter states its contract key in `routing.send.property` where
@@ -40,34 +40,11 @@ import openapi from '../../../cli/src/generated/openapi.json' with { type: 'json
  * or record it under `omits` with the reason.
  */
 
-interface OpenApiOperation {
-	parameters?: Array<{ name: string; in: string }>;
-	requestBody?: { content?: Record<string, { schema?: { properties?: Record<string, unknown> } }> };
-}
+type ContractOperation = keyof typeof contractInputFixture;
 
-/** Path parameters, the idempotency header, and the request body, as one set. */
-function contractInputs(method: string, route: string): string[] {
-	const document = openapi as unknown as {
-		paths: Record<string, Record<string, OpenApiOperation>>;
-	};
-	const operation = document.paths?.[route]?.[method];
-	if (!operation) throw new Error(`No ${method.toUpperCase()} ${route} in the OpenAPI document`);
-
-	const names = new Set<string>();
-	for (const parameter of operation.parameters ?? []) {
-		if (parameter.in === 'path') names.add(parameter.name);
-		// `Idempotency-Key` travels as a header over REST and as a field everywhere
-		// else; the node offers it as a field, so it is compared as one.
-		if (parameter.in === 'header' && parameter.name === 'Idempotency-Key') {
-			names.add('idempotency_key');
-		}
-	}
-	for (const key of Object.keys(
-		operation.requestBody?.content?.['application/json']?.schema?.properties ?? {},
-	)) {
-		names.add(key);
-	}
-	if (names.size === 0) throw new Error(`Read no inputs for ${method.toUpperCase()} ${route}`);
+function contractInputs(operation: ContractOperation): string[] {
+	const names = contractInputFixture[operation];
+	if (names.length === 0) throw new Error(`Read no inputs for ${operation}`);
 	return [...names].sort();
 }
 
@@ -108,8 +85,7 @@ interface Surface {
 	label: string;
 	resource: string;
 	operation: string;
-	method: string;
-	route: string;
+	contractOperation: ContractOperation;
 	/** A flat field that reaches a nested contract section, and what folds it. */
 	aliases?: Record<string, string>;
 	omits?: Record<string, string>;
@@ -120,29 +96,25 @@ const SURFACES: Surface[] = [
 		label: 'response:exportResponses',
 		resource: 'response',
 		operation: 'exportResponses',
-		method: 'post',
-		route: '/surveys/{survey_id}/responses/export/responses',
+		contractOperation: 'responses_export',
 	},
 	{
 		label: 'response:exportCharts',
 		resource: 'response',
 		operation: 'exportCharts',
-		method: 'post',
-		route: '/surveys/{survey_id}/responses/export/charts',
+		contractOperation: 'responses_export_charts',
 	},
 	{
 		label: 'response:delete',
 		resource: 'response',
 		operation: 'delete',
-		method: 'delete',
-		route: '/surveys/{survey_id}/responses',
+		contractOperation: 'responses_delete',
 	},
 	{
 		label: 'survey:create',
 		resource: 'survey',
 		operation: 'create',
-		method: 'post',
-		route: '/surveys',
+		contractOperation: 'survey_create',
 		// `setScheduleIntoBody` (GenericFunctions.ts) folds Schedule Start and
 		// Schedule End into `schedule.start_at` / `.end_at`; `setCreateLogoIntoBody`
 		// folds Logo URL into `design.logo_url`.
@@ -152,15 +124,14 @@ const SURFACES: Surface[] = [
 		label: 'survey:update',
 		resource: 'survey',
 		operation: 'update',
-		method: 'patch',
-		route: '/surveys/{survey_id}',
+		contractOperation: 'survey_edit',
 		aliases: { schedule_start: 'schedule', schedule_end: 'schedule', logo_url: 'design' },
 	},
 ];
 
 describe('the node can send every input its operations accept', () => {
 	it.each(SURFACES.map((surface) => [surface.label, surface] as const))('%s', (_label, surface) => {
-		const expected = contractInputs(surface.method, surface.route);
+		const expected = contractInputs(surface.contractOperation);
 		const raw = declaredInputs(surface.resource, surface.operation);
 		const aliases = surface.aliases ?? {};
 		const declared = new Set(raw.map((name) => aliases[name] ?? name));
@@ -176,7 +147,7 @@ describe('the node can send every input its operations accept', () => {
 		expect(
 			missing,
 			`${surface.label} offers no way to send ${missing.join(', ')}, which ` +
-				`${surface.method.toUpperCase()} ${surface.route} accepts. Add the field, or record it ` +
+				`${surface.contractOperation} accepts. Add the field, or record it ` +
 				'under `omits` here with the reason.',
 		).toEqual([]);
 
@@ -229,6 +200,6 @@ describe('the node can send every input its operations accept', () => {
 		expect(declaredInputs('response', 'exportResponses')).toContain('format');
 		expect(declaredInputs('response', 'exportResponses')).toContain('survey_id');
 		expect(declaredInputs('survey', 'create')).toContain('questions');
-		expect(contractInputs('post', '/surveys/{survey_id}/responses/export/charts')).toContain('format');
+		expect(contractInputs('responses_export_charts')).toContain('format');
 	});
 });

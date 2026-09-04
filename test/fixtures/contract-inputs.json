@@ -1,0 +1,62 @@
+{
+  "responses_export": [
+    "answer_filters",
+    "date_from",
+    "date_to",
+    "format",
+    "idempotency_key",
+    "include_incomplete_participations",
+    "survey_id",
+    "time_zone"
+  ],
+  "responses_export_charts": [
+    "answer_filters",
+    "date_from",
+    "date_to",
+    "format",
+    "idempotency_key",
+    "include_incomplete_participations",
+    "survey_id",
+    "time_zone"
+  ],
+  "responses_delete": [
+    "date_from",
+    "date_to",
+    "idempotency_key",
+    "include_incomplete_participations",
+    "mode",
+    "response_ids",
+    "row_numbers",
+    "survey_id"
+  ],
+  "survey_create": [
+    "ai_prompt",
+    "design",
+    "end_page",
+    "idempotency_key",
+    "logic_rules",
+    "metadata",
+    "mode",
+    "questions",
+    "schedule",
+    "settings",
+    "translations",
+    "welcome_page"
+  ],
+  "survey_edit": [
+    "ai_prompt",
+    "design",
+    "end_page",
+    "idempotency_key",
+    "logic_rule_operations",
+    "metadata",
+    "mode",
+    "option_operations",
+    "question_operations",
+    "schedule",
+    "settings",
+    "survey_id",
+    "translations",
+    "welcome_page"
+  ]
+}
