@@ -5,6 +5,7 @@ import type {
 	INodeExecutionData,
 } from 'n8n-workflow';
 
+import { readToggle } from '../shared/parameters';
 import { unwrapEnvelope } from '../shared/transport';
 
 interface OffsetPaginatorOptions {
@@ -33,7 +34,10 @@ export function getOffsetPaginator({ itemsProperty, pageSize }: OffsetPaginatorO
 	): Promise<INodeExecutionData[]> {
 		requestOptions.options.qs ??= {};
 
-		const returnAll = this.getNodeParameter('returnAll', false) as boolean;
+		// Read as a toggle rather than for truthiness: `as boolean` is an
+		// assertion, and every non-empty string passes it, so `"false"` used to
+		// turn a 50-row page into a walk over every response the survey has.
+		const returnAll = readToggle(this, 'returnAll', 'Return All');
 		const collected: INodeExecutionData[] = [];
 		let offset = 0;
 		let hasMore = true;

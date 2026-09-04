@@ -15,10 +15,12 @@
 export const REQUIRED_FIELDS_BY_TYPE: Record<string, readonly string[]> = {
 	'single-choice': ['options'],
 	'multiple-choice': ['options'],
+	'image-single-choice': ['options'],
+	'image-multiple-choice': ['options'],
 	dropdown: ['options'],
 	ranking: ['options'],
-	'text-rating': ['matrixColumns'],
-	matrix: ['matrixRows', 'matrixColumns'],
+	'text-rating': ['matrix_columns'],
+	matrix: ['matrix_rows', 'matrix_columns'],
 	content: ['content'],
 	privacy: ['content'],
 };

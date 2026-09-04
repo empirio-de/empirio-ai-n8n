@@ -61,7 +61,11 @@ export class EmpirioAiOAuth2Api implements ICredentialType {
 			displayName: 'Scope',
 			name: 'scope',
 			type: 'hidden',
-			default: 'surveys responses',
+			// `webhooks` is its own grant: the trigger node registers a delivery
+			// endpoint on the survey when a workflow is activated and removes it
+			// on deactivation. It used to ride on `surveys`; a credential without
+			// it now authenticates and then fails at trigger registration.
+			default: 'surveys responses webhooks',
 		},
 		{
 			displayName: 'Auth URI Query Parameters',

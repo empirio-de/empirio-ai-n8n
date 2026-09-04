@@ -17,7 +17,17 @@ import type { INodeProperties } from 'n8n-workflow';
  */
 
 /** Types that carry a list of answer options. */
-export const OPTION_TYPES = ['multiple-choice', 'dropdown', 'single-choice', 'ranking'] as const;
+export const OPTION_TYPES = [
+	'multiple-choice',
+	'dropdown',
+	'single-choice',
+	'ranking',
+	'image-single-choice',
+	'image-multiple-choice',
+] as const;
+
+/** The two whose options additionally carry a picture. */
+export const IMAGE_OPTION_TYPES = ['image-single-choice', 'image-multiple-choice'] as const;
 
 /** Option types that additionally allow a free-text "other" choice. */
 export const ALLOW_OTHER_TYPES = ['multiple-choice', 'dropdown', 'single-choice'] as const;
@@ -32,31 +42,39 @@ export const BOUNDED_TYPES = ['rating', 'scale', 'thumbs'] as const;
  * carries that is not listed here is dropped before the request goes out.
  */
 export const ALLOWED_FIELDS_BY_TYPE: Record<string, readonly string[]> = {
-	'multiple-choice': ['question', 'subtitle', 'showSubtitle', 'required', 'options', 'randomizeOptions', 'allowOther', 'minSelections', 'maxSelections'],
+	'multiple-choice': ['question', 'subtitle', 'show_subtitle', 'required', 'options', 'randomize_options', 'allow_other', 'min_selections', 'max_selections'],
 	'content': ['question', 'content'],
-	'date': ['question', 'subtitle', 'showSubtitle', 'required'],
-	'dropdown': ['question', 'subtitle', 'showSubtitle', 'required', 'options', 'randomizeOptions', 'allowOther'],
-	'email': ['question', 'subtitle', 'showSubtitle', 'required'],
-	'matrix': ['question', 'subtitle', 'showSubtitle', 'required', 'matrixRows', 'matrixColumns', 'randomizeRows'],
-	'single-choice': ['question', 'subtitle', 'showSubtitle', 'required', 'options', 'randomizeOptions', 'allowOther'],
-	'nps': ['question', 'subtitle', 'showSubtitle', 'required'],
-	'number': ['question', 'subtitle', 'showSubtitle', 'required'],
-	'phone': ['question', 'subtitle', 'showSubtitle', 'required'],
-	'privacy': ['question', 'required', 'content', 'privacyCheckboxLabel'],
-	'ranking': ['question', 'subtitle', 'showSubtitle', 'required', 'options', 'randomizeOptions'],
-	'rating': ['question', 'subtitle', 'showSubtitle', 'required', 'min', 'max'],
-	'scale': ['question', 'subtitle', 'showSubtitle', 'required', 'min', 'max', 'scaleLabels'],
-	'text': ['question', 'subtitle', 'showSubtitle', 'required'],
-	'text-long': ['question', 'subtitle', 'showSubtitle', 'required'],
-	'text-rating': ['question', 'subtitle', 'showSubtitle', 'required', 'matrixColumns'],
-	'thumbs': ['question', 'subtitle', 'showSubtitle', 'required', 'max'],
-	'yes-no': ['question', 'subtitle', 'showSubtitle', 'required'],
+	'date': ['question', 'subtitle', 'show_subtitle', 'required'],
+	'dropdown': ['question', 'subtitle', 'show_subtitle', 'required', 'options', 'randomize_options', 'allow_other'],
+	'email': ['question', 'subtitle', 'show_subtitle', 'required'],
+	'matrix': ['question', 'subtitle', 'show_subtitle', 'required', 'matrix_rows', 'matrix_columns', 'randomize_rows'],
+	'single-choice': ['question', 'subtitle', 'show_subtitle', 'required', 'options', 'randomize_options', 'allow_other'],
+	'image-single-choice': ['question', 'subtitle', 'show_subtitle', 'required', 'options', 'randomize_options'],
+	'image-multiple-choice': ['question', 'subtitle', 'show_subtitle', 'required', 'options', 'randomize_options', 'min_selections', 'max_selections'],
+	'nps': ['question', 'subtitle', 'show_subtitle', 'required'],
+	'number': ['question', 'subtitle', 'show_subtitle', 'required'],
+	'phone': ['question', 'subtitle', 'show_subtitle', 'required'],
+	'privacy': ['question', 'required', 'content', 'privacy_checkbox_label'],
+	'ranking': ['question', 'subtitle', 'show_subtitle', 'required', 'options', 'randomize_options'],
+	'rating': ['question', 'subtitle', 'show_subtitle', 'required', 'min', 'max'],
+	'scale': ['question', 'subtitle', 'show_subtitle', 'required', 'min', 'max', 'scale_labels'],
+	'text': ['question', 'subtitle', 'show_subtitle', 'required'],
+	'text-long': ['question', 'subtitle', 'show_subtitle', 'required'],
+	'text-rating': ['question', 'subtitle', 'show_subtitle', 'required', 'matrix_columns'],
+	'thumbs': ['question', 'subtitle', 'show_subtitle', 'required', 'max'],
+	'yes-no': ['question', 'subtitle', 'show_subtitle', 'required'],
 };
 
 /**
  * Type names and descriptions taken verbatim from the empirio.ai editor's own
  * question picker (`src/lib/i18n/locales/en-US.ts`, key `questionTypes`), only
  * re-cased to the Title Case n8n uses for option names.
+ *
+ * All twenty-one of the picker's entries. The two image types used to be absent,
+ * because an option image could only arrive as an uploaded file and a question
+ * list carrying one would have had its pictures stripped. `Image URL` on an
+ * option takes the address of an image the API fetches, so they belong here now
+ * like every other type.
  *
  * Verbatim on purpose: a respondent-facing product and its automation node
  * disagreeing about what a question type is called is exactly what the n8n UX
@@ -72,6 +90,8 @@ export const QUESTION_TYPE_OPTIONS = [
 	{ name: 'Date', value: 'date', description: 'Pick a date' },
 	{ name: 'Dropdown', value: 'dropdown', description: 'Select from a dropdown' },
 	{ name: 'Email', value: 'email', description: 'Collect email addresses' },
+	{ name: 'Image Multiple Choice', value: 'image-multiple-choice', description: 'Images as answer options (multi-select)' },
+	{ name: 'Image Single Choice', value: 'image-single-choice', description: 'Images as answer options (single select)' },
 	{ name: 'Long Text', value: 'text-long', description: 'Multi-line text area' },
 	{ name: 'Matrix', value: 'matrix', description: 'Multiple questions in a grid' },
 	{ name: 'Multiple Choice', value: 'multiple-choice', description: 'Choose multiple options' },
@@ -117,6 +137,28 @@ function labelList(
 						type: 'string',
 						default: '',
 						description: 'Text shown to the respondent (max 200 characters)',
+					},
+					{
+						displayName: 'Image URL',
+						name: 'imageUrl',
+						type: 'string',
+						default: '',
+						placeholder: 'e.g. https://cdn.example.com/gravel.png',
+						// No `displayOptions`, deliberately. This field lives in a
+						// fixedCollection nested inside another one, and n8n resolves a
+						// nested entry's visibility against its own siblings — the
+						// question's `type` is one level up and invisible from here.
+						// A rule naming it does not hide the field, it *drops the value*:
+						// the option arrived with its URL stored in the workflow and
+						// absent from the request, so every picture silently went
+						// missing. Shown for every option type instead, and the
+						// description says where it applies. A value on a type that
+						// draws no pictures is *refused* by the API, not dropped —
+						// dropping it in the canonicalizer was tried and made all 42
+						// production surveys that carry one answer
+						// `SURVEY_NOT_CANONICAL` on their next publish.
+						description:
+							'The picture shown for this option. Only Image Single Choice and Image Multiple Choice draw one, and only on Options — a value on any other question type, or on a matrix row or column, is refused by name rather than stored and ignored. Give an `https` URL and empirio.ai fetches the image, checks it is a PNG, JPEG or WebP within the size limits, and stores it. The storage path Survey: Get reports is also accepted, which is what lets a survey be read and written back unchanged.',
 					},
 				],
 			},
@@ -270,8 +312,9 @@ export const questionEntryFields: INodeProperties[] = [
 		type: 'number',
 		default: 0,
 		typeOptions: { minValue: 0 },
-		displayOptions: { show: { type: ['multiple-choice'] } },
-		description: 'Fewest options a respondent must tick. Leave at 0 for no minimum.',
+		displayOptions: { show: { type: ['multiple-choice', 'image-multiple-choice'] } },
+		description:
+			'Fewest options a respondent must tick. Leave at 0 for no minimum. Any value above 0 makes the question mandatory \u2014 an empty answer cannot satisfy a minimum, so a respondent who skips it is refused \u2014 which means it has to be used together with "Required". The node refuses the two settings when they disagree.',
 	},
 	{
 		displayName: 'Maximum Selections',
@@ -279,7 +322,7 @@ export const questionEntryFields: INodeProperties[] = [
 		type: 'number',
 		default: 0,
 		typeOptions: { minValue: 0 },
-		displayOptions: { show: { type: ['multiple-choice'] } },
+		displayOptions: { show: { type: ['multiple-choice', 'image-multiple-choice'] } },
 		description: 'Most options a respondent may tick. Leave at 0 for no limit.',
 	},
 ];

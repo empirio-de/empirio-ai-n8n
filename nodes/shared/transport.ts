@@ -10,6 +10,7 @@ import {
 } from 'n8n-workflow';
 
 import { credentialTypeFor, REST_BASE_URL } from './constants';
+import { readChoice } from './parameters';
 
 /** Contexts from which the programmatic helper below may be called. */
 export type EmpirioRequestContext = IHookFunctions | ILoadOptionsFunctions | IWebhookFunctions;
@@ -49,7 +50,16 @@ export async function empirioApiRequest(
 	body?: IDataObject,
 	qs?: IDataObject,
 ): Promise<IDataObject> {
-	const authentication = this.getNodeParameter('authentication') as string;
+	// Read as a choice: `credentialTypeFor` answers everything that is not
+	// exactly `oAuth2` with the API-key type, so a mistyped or computed value
+	// used to fetch the wrong credential and report it as a missing one.
+	const authentication = readChoice(
+		this,
+		'authentication',
+		'Authentication',
+		['apiKey', 'oAuth2'] as const,
+		'apiKey',
+	);
 	const credentialType = credentialTypeFor(authentication);
 
 	// The action node routes declaratively through `{{ $credentials.baseUrl }}`.

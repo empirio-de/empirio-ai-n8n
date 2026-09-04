@@ -47,8 +47,25 @@ export function createMockContext(options: MockContextOptions = {}): MockContext
 		getWorkflowStaticData: () => staticData,
 		getNodeWebhookUrl: () =>
 			'webhookUrl' in options ? options.webhookUrl : 'https://n8n.example.com/webhook/abc/webhook',
-		getNodeParameter: (name: string, fallback?: unknown) =>
-			name in parameters ? parameters[name] : fallback,
+		// n8n addresses a collection member by its dotted path
+		// (`options.includeUnanswered`) and resolves it through the collection's
+		// value, so the mock does too — a guard that reads the dotted path must
+		// see the option the test put in the collection.
+		getNodeParameter: (name: string, fallback?: unknown) => {
+			if (name in parameters) return parameters[name];
+
+			const resolved = name
+				.split('.')
+				.reduce<unknown>(
+					(value, key) =>
+						typeof value === 'object' && value !== null
+							? (value as Record<string, unknown>)[key]
+							: undefined,
+					parameters,
+				);
+
+			return resolved === undefined ? fallback : resolved;
+		},
 		getWorkflow: () => ({ name: options.workflowName ?? 'Survey workflow' }),
 		getNode: () => ({ name: 'empirio.ai Trigger', type: '@empirio-ai/n8n-nodes-empirio-ai.empirioAiTrigger' }),
 		getCredentials: async () => options.credentials ?? {},
@@ -82,6 +99,20 @@ function operationProperty(properties: INodeProperties[], resource: string): INo
 	}
 
 	return property;
+}
+
+/**
+ * Every operation a resource offers, in dropdown order.
+ *
+ * Exists so a rule about "every write" or "every single-survey read" can be
+ * asserted over the operations that exist rather than over a list kept by hand
+ * beside them — a list that goes stale silently, because a new operation makes
+ * it incomplete without making it wrong.
+ */
+export function operationValues(properties: INodeProperties[], resource: string): string[] {
+	return ((operationProperty(properties, resource).options ?? []) as INodePropertyOptions[]).map(
+		(option) => String(option.value),
+	);
 }
 
 /** Look up one operation option of a resource. */

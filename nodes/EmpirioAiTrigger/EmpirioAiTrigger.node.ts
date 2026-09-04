@@ -13,6 +13,8 @@ import {
 
 import { CREDENTIAL_TYPES } from '../shared/constants';
 import { searchSurveys, surveyLocator } from '../EmpirioAi/SurveyLocator';
+import { type AnswerCellEntry, buildFlatAnswers } from '../shared/flat-answers';
+import { readChoice, readToggle } from '../shared/parameters';
 import { verifyWebhookSignature } from '../shared/signature';
 import { empirioApiRequest, toSurveyId } from '../shared/transport';
 
@@ -27,12 +29,14 @@ interface DeliveryBody {
 	delivery_id?: string;
 	survey_id?: string;
 	survey_title?: string;
+	survey_version?: number | null;
 	responded_at?: string;
 	response?: {
 		response_id?: string;
 		duration_seconds?: number;
 		response_locale?: string;
 		ended_by_logic?: boolean;
+		answers?: AnswerCellEntry[];
 		answers_flat?: IDataObject;
 	};
 }
@@ -140,13 +144,13 @@ export class EmpirioAiTrigger implements INodeType {
 						name: 'Flat Answers',
 						value: 'flat',
 						description:
-							'One item per response holding the label-resolved answers keyed by question ID, together with the response metadata',
+							'One item per response holding the answers keyed by question title, together with the response metadata. Readable and ready to map, but a question rename changes its key.',
 					},
 					{
 						name: 'Full Payload',
 						value: 'full',
 						description:
-							'One item per response holding the complete delivery, including the per-cell answers array',
+							'One item per response holding the complete delivery, including the per-cell answers array with the stable question, option, row and column IDs',
 					},
 				],
 				default: 'flat',
@@ -159,6 +163,15 @@ export class EmpirioAiTrigger implements INodeType {
 				placeholder: 'Add option',
 				default: {},
 				options: [
+					{
+						displayName: 'Include Unanswered Questions',
+						name: 'includeUnanswered',
+						type: 'boolean',
+						default: false,
+						displayOptions: { show: { '/output': ['flat'] } },
+						description:
+							'Whether to emit a null for questions the respondent skipped or logic hid. Every response then yields the same keys, which keeps the columns of a downstream spreadsheet or database node aligned.',
+					},
 					{
 						displayName: 'Label',
 						name: 'label',
@@ -310,7 +323,7 @@ export class EmpirioAiTrigger implements INodeType {
 		const headers = this.getHeaderData() as IDataObject;
 		const request = this.getRequestObject();
 
-		if (!verifyWebhookSignature(request.rawBody, headers['x-empirio-signature'], secret)) {
+		if (!verifyWebhookSignature(request.rawBody, headers['x-empirioai-signature'], secret)) {
 			// Answer 401 rather than dropping the delivery silently. empirio treats
 			// any 2xx as delivered and never retries, so a 200 here would discard
 			// the response for good — and if this node's stored secret ever falls
@@ -323,8 +336,26 @@ export class EmpirioAiTrigger implements INodeType {
 		}
 
 		const body = this.getBodyData() as DeliveryBody;
-		const output = this.getNodeParameter('output') as string;
+		// Read as a choice: `output === 'flat'` used to answer every unexpected
+		// value with the full payload, so a workflow asking for flat answers and
+		// getting the raw delivery instead looked like a node that ignored its
+		// own parameter.
+		const output = readChoice(this, 'output', 'Output', ['flat', 'full'] as const, 'flat');
 		const response = body.response ?? {};
+
+		// Read as a toggle, and only on the branch it applies to. This was the last
+		// parameter in the package still read as `=== true`, which is a truthiness
+		// test in disguise: stored as the string `"yes"` it switched the option
+		// silently *off* and the trigger reported success. It fails closed, which is
+		// the safe direction \u2014 but the option exists precisely to keep a downstream
+		// spreadsheet's columns aligned, so dropping them in silence is the failure
+		// its own description promises to prevent. The read stays inside the `flat`
+		// branch because the option is not displayed for `full`, and a value left
+		// behind by an earlier configuration should not fail a delivery that never
+		// consults it.
+		const includeUnanswered =
+			output === 'flat' &&
+			readToggle(this, 'options.includeUnanswered', 'Include Unanswered Questions');
 
 		const json: IDataObject =
 			output === 'flat'
@@ -332,12 +363,17 @@ export class EmpirioAiTrigger implements INodeType {
 						delivery_id: body.delivery_id,
 						survey_id: body.survey_id,
 						survey_title: body.survey_title,
+						survey_version: body.survey_version,
 						responded_at: body.responded_at,
 						response_id: response.response_id,
 						response_locale: response.response_locale,
 						duration_seconds: response.duration_seconds,
 						ended_by_logic: response.ended_by_logic,
-						...(response.answers_flat ?? {}),
+						...buildFlatAnswers(
+							response.answers_flat ?? {},
+							response.answers ?? [],
+							includeUnanswered,
+						),
 					}
 				: (body as IDataObject);
 
