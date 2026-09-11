@@ -1,6 +1,6 @@
 {
   "name": "@empirio-ai/n8n-nodes-empirio-ai",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "n8n community nodes for empirio.ai: build, publish and analyse surveys, and trigger workflows on every new survey response.",
   "license": "MIT",
   "publishConfig": {
@@ -16,7 +16,7 @@
   },
   "author": {
     "name": "empirio.ai",
-    "email": "support@empirio.de",
+    "email": "info@empirio.ai",
     "url": "https://www.empirio.ai"
   },
   "keywords": [
@@ -54,7 +54,8 @@
     "strict": true,
     "credentials": [
       "dist/credentials/EmpirioAiApi.credentials.js",
-      "dist/credentials/EmpirioAiOAuth2Api.credentials.js"
+      "dist/credentials/EmpirioAiOAuth2Api.credentials.js",
+      "dist/credentials/EmpirioAiOAuth2AutoApi.credentials.js"
     ],
     "nodes": [
       "dist/nodes/EmpirioAi/EmpirioAi.node.js",

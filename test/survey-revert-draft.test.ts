@@ -55,7 +55,7 @@ describe('survey:revertDraft routing', () => {
 		);
 	});
 
-	it('offers the survey locator and the idempotency key, and nothing else', () => {
+	it('offers only the survey locator and retains an internal idempotency parameter', () => {
 		const names = visibleFields(properties, {
 			resource: 'survey',
 			operation: 'revertDraft',
@@ -300,24 +300,16 @@ describe('survey:revertDraft as an AI tool', () => {
 		// the operation is the whole of what a model has left to do.
 		expect(resourceOnly).toContain('surveyId');
 		expect(resourceOnly).toContain('idempotencyKey');
-		// 27 before the node gained the four `survey:create` settings the API had
-		// always accepted (`additional_locales`, `hide_branding`, `master_locale`,
-		// `multi_language_enabled`), the create-time `logic_rules` and
-		// `translations` that make the one-call create reachable, the
-		// `design.logo_url` patch on `survey:update`, `answer_filters` on both
-		// exports, and the two run-window fields on create and update. Survey Get
-		// has no client-side output projection, so it contributes no output fields.
-		expect(resourceOnly).toHaveLength(33);
+		// Distinct leaf names on a version 1 node with only Survey pinned.
+		expect(resourceOnly).toHaveLength(39);
 
 		const nothingPinned = publishedInputs({});
 		expect(nothingPinned).toContain('resource');
 		expect(nothingPinned).toContain('operation');
 		expect(nothingPinned).toContain('surveyId');
 		expect(nothingPinned).toContain('idempotencyKey');
-		// 49 until the export was split into `exportCharts` and `exportResponses`:
-		// `exportType` disappeared with the switch it drove, and the two format
-		// fields it gated collapsed into the one `format` the catalog names.
-		expect(nothingPinned).toHaveLength(45);
+		// Survey and Response are both reachable when neither selector is pinned.
+		expect(nothingPinned).toHaveLength(51);
 	});
 
 	/**

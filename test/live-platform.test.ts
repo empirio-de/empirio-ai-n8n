@@ -113,8 +113,19 @@ describe.skipIf(!live)('the node speaks the vocabulary the running API accepts',
 		};
 
 		const choices = await getQuestions.call(context as never);
-		expect(choices.map((choice) => choice.name)).toContain('Published question?');
-		expect(choices.map((choice) => choice.name)).not.toContain('Draft-only question?');
+		const survey = await send('GET', `/surveys/${SURVEY_ID}`);
+		const published = survey.data?.published as {
+			questions?: Array<{ question_id: string; question: string; type: string }>;
+		} | null;
+		const expected = (published?.questions ?? []).filter(
+			(question) => question.question_id && question.type !== 'content',
+		);
+		expect(choices.map((choice) => choice.value)).toEqual(
+			expected.map((question) => question.question_id),
+		);
+		expect(choices.map((choice) => choice.name)).toEqual(
+			expected.map((question) => question.question || question.question_id),
+		);
 	});
 
 	it('survey:update sends a logic-rule body the API accepts', async () => {
@@ -157,7 +168,7 @@ describe.skipIf(!live)('the node speaks the vocabulary the running API accepts',
 		const SAMPLES: Record<string, unknown> = {
 			description: 'x',
 			displayMode: 'all',
-			endPage: '{"title":"x"}',
+			endPage: { title: 'x' },
 			logicRuleOperations: '[{"op":"delete","rule_id":"r"}]',
 			logoUrl: 'a/b/c.png',
 			optionOperations: '[{"op":"delete","question_id":"q","option_id":"o"}]',
@@ -165,11 +176,11 @@ describe.skipIf(!live)('the node speaks the vocabulary the running API accepts',
 			questionOperations: '[{"op":"delete","question_id":"q"}]',
 			scheduleEnd: 'not-an-instant',
 			scheduleStart: 'not-an-instant',
-			settings: '{"show_progress":true}',
+			settings: { showProgress: true },
 			template: 'forest',
 			title: 'x',
 			translations: '{"metadata":{"en-US":{"title":"x"}}}',
-			welcomePage: '{"title":"x"}',
+			welcomePage: { title: 'x' },
 		};
 
 		// The body is *built*, not guessed. Deriving keys from `routing.send.property`

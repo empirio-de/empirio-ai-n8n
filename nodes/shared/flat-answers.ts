@@ -9,7 +9,7 @@ import type { IDataObject } from 'n8n-workflow';
  * title** rather than the question ID, because a flat item exists to be
  * mapped by hand in the next node — and n8n's field picker shows the key
  * itself, with no separate label to fall back on. A column of
- * `q-a3f8d1b2-4e5c-…` keys is not mappable by a human.
+ * `q_a3f8d1b24e5c…` keys is not mappable by a human.
  *
  * Values are taken verbatim from `answers_flat`; the cell list is read for the
  * `question_id -> question_title` mapping, for the question order, and for the

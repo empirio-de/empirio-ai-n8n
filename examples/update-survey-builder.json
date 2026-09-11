@@ -1,0 +1,1898 @@
+{
+  "name": "01 — Update Survey — Builder und Teilupdates",
+  "nodes": [
+    {
+      "id": "d9ae7436-7a53-4c86-95ff-7e8de0147d7d",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "0a47ae98-75a6-4dbe-97e8-c49d47a42abf",
+      "name": "Pace requests 1",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        270,
+        0
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "800fd6cc-3eca-4e27-87a4-bb005413c5e8",
+      "name": "Create fixture",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        540,
+        0
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "create",
+        "mode": "manual",
+        "title": "=01 — Update Survey — Builder und Teilupdates — {{$execution.id}}",
+        "questionInput": "builder",
+        "questionsBuilder": {
+          "question": [
+            {
+              "type": "single-choice",
+              "question": "Contact channel?",
+              "answerOptions": {
+                "entry": [
+                  {
+                    "label": "Email"
+                  },
+                  {
+                    "label": "Phone"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "yes-no",
+              "question": "Continue?"
+            },
+            {
+              "type": "rating",
+              "question": "Service score?",
+              "max": 5
+            },
+            {
+              "type": "matrix",
+              "question": "Rate the service",
+              "matrixRows": {
+                "entry": [
+                  {
+                    "label": "Speed"
+                  },
+                  {
+                    "label": "Quality"
+                  }
+                ]
+              },
+              "matrixColumns": {
+                "entry": [
+                  {
+                    "label": "Good"
+                  },
+                  {
+                    "label": "Bad"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "question": "Temporary follow-up?"
+            }
+          ]
+        },
+        "additionalFields": {
+          "multiLanguageEnabled": true,
+          "additionalLocales": "de-DE"
+        }
+      }
+    },
+    {
+      "id": "54a35fb9-3178-463a-89ed-fc9ae01667df",
+      "name": "Pace requests 2",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        810,
+        0
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "557c9295-6974-4fbe-b946-28010ec87077",
+      "name": "Read baseline",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        0
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "71e9eb62-6f81-4096-96b1-6376930e2450",
+      "name": "Pace requests 3",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        0
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "5cf10941-f46a-462f-ac5f-18341b013c51",
+      "name": "Add and edit questions",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        0
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "questionChanges": {
+          "change": [
+            {
+              "edit": "add",
+              "type": "text",
+              "question": "New comment?"
+            },
+            {
+              "edit": "update",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[2].question_id }}",
+              "updateFields": {
+                "question": "Updated service score?",
+                "required": false,
+                "max": 7
+              }
+            }
+          ]
+        },
+        "optionChanges": {
+          "change": [
+            {
+              "edit": "add",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "label": "Chat"
+            },
+            {
+              "edit": "add",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
+              "optionField": "matrix_columns",
+              "label": "Neutral"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "830dac43-6be4-4d55-ab4c-f6b24cfd99e0",
+      "name": "Pace requests 4",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        260
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "ffc91c1a-5b06-4e76-b8ee-169df2b758c6",
+      "name": "Read additions",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        260
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "a025dcde-9f01-4cef-943e-b1951dea851d",
+      "name": "Check additions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1080,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\nconst before=$('Read baseline').first().json;check(current.draft.questions.length===6,'Question not added');check(current.draft.questions[2].max===7,'Scale not changed');check(current.draft.questions[2].required===false,'False was lost');check(current.draft.questions[0].options.length===3,'Option not added');check(current.draft.questions[3].matrix_columns.length===3,'Matrix column not added');check(same(before.draft.questions[0].options.map(o=>o.option_id),current.draft.questions[0].options.slice(0,2).map(o=>o.option_id)),'Existing option IDs changed');\nreturn [{json:{...current,verified:'Check additions'}}];"
+      }
+    },
+    {
+      "id": "04b288ac-0884-45fc-b2ef-05aa8befc342",
+      "name": "Pace requests 5",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        810,
+        260
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "2a3f6d90-4f26-464a-a100-e07fe982f32a",
+      "name": "Rename and reorder",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "questionChanges": {
+          "change": [
+            {
+              "edit": "reorder",
+              "order": "={{ $('Read additions').first().json.draft.questions.map(q=>q.question_id).reverse() }}"
+            }
+          ]
+        },
+        "optionChanges": {
+          "change": [
+            {
+              "edit": "rename",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "optionId": "={{ $('Read baseline').first().json.draft.questions[0].options[0].option_id }}",
+              "label": "E-Mail updated"
+            },
+            {
+              "edit": "reorder",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "order": "={{ $('Read additions').first().json.draft.questions[0].options.map(o=>o.option_id).reverse() }}"
+            },
+            {
+              "edit": "reorder",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
+              "optionField": "matrix_columns",
+              "order": "={{ $('Read additions').first().json.draft.questions[3].matrix_columns.map(o=>o.option_id).reverse() }}"
+            }
+          ]
+        },
+        "logicChanges": {
+          "change": [
+            {
+              "edit": "add",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "condition": "equals",
+              "optionValues": "={{ [$('Read baseline').first().json.draft.questions[0].options[0].option_id] }}",
+              "ruleAction": "skip-to",
+              "targetQuestionId": "={{ $('Read baseline').first().json.draft.questions[4].question_id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "df0394de-863e-4af6-9c8a-b99001b64b97",
+      "name": "Pace requests 6",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        270,
+        260
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "67ed727e-be32-43e3-96d1-96e65859493e",
+      "name": "Read rules",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "0170b9d1-9555-4fba-9bb2-8d03b8766f74",
+      "name": "Check order and IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        520
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\nconst before=$('Read additions').first().json;check(same(current.draft.questions.map(q=>q.question_id),before.draft.questions.map(q=>q.question_id).reverse()),'Question order wrong');const c=current.draft.questions.find(q=>q.question_id===$('Read baseline').first().json.draft.questions[0].question_id);check(same(c.options.map(o=>o.option_id),before.draft.questions[0].options.map(o=>o.option_id).reverse()),'Option order wrong');check(c.options.find(o=>o.option_id===$('Read baseline').first().json.draft.questions[0].options[0].option_id).label==='E-Mail updated','Rename lost identity');check(same(current.draft.questions.find(q=>q.question_id===$('Read baseline').first().json.draft.questions[3].question_id).matrix_columns.map(o=>o.option_id),before.draft.questions[3].matrix_columns.map(o=>o.option_id).reverse()),'Matrix order wrong');check(current.draft.logic_rules.length===1,'Rule missing');\nreturn [{json:{...current,verified:'Check order and IDs'}}];"
+      }
+    },
+    {
+      "id": "3100076d-68d7-431a-9c2f-77eea8518007",
+      "name": "Pace requests 7",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        270,
+        520
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "38381e2b-dd7d-45cb-ada0-5d4bf3b8b33c",
+      "name": "Update only rule action",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        540,
+        520
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "logicChanges": {
+          "change": [
+            {
+              "edit": "update",
+              "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}",
+              "ruleFields": [
+                "action"
+              ],
+              "ruleAction": "end-survey",
+              "questionId": "q_stale",
+              "condition": "contains",
+              "value": "stale",
+              "targetQuestionId": "q_stale"
+            }
+          ]
+        },
+        "updateFields": {
+          "questionOperations": "stale invalid JSON"
+        }
+      }
+    },
+    {
+      "id": "1f87d825-da5a-44ba-87d7-817007ec631f",
+      "name": "Pace requests 8",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        810,
+        520
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "65afc176-064b-46ae-ad50-2dd5a92eb54a",
+      "name": "Read action update",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        520
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "4ab8ddba-4080-4daf-aa0f-fe5822f5ce21",
+      "name": "Check untouched comparison",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1350,
+        520
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\nconst before=$('Read rules').first().json.draft.logic_rules[0],after=current.draft.logic_rules[0];check(after.action==='end-survey','Action not changed');check(!('target_question_id' in after),'Stale target remains');check(after.rule_id===before.rule_id,'Rule ID changed');check(after.question_id===before.question_id && after.condition===before.condition && same(after.values,before.values),'Unselected comparison was overwritten');\nreturn [{json:{...current,verified:'Check untouched comparison'}}];"
+      }
+    },
+    {
+      "id": "9a453e24-b9ea-49e6-bcc0-b2efe4025225",
+      "name": "Pace requests 9",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        520
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "5b1393bc-d1f2-489a-90e3-a00289bc8813",
+      "name": "Update only comparison values",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        780
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "logicChanges": {
+          "change": [
+            {
+              "edit": "update",
+              "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}",
+              "ruleFields": [
+                "values"
+              ],
+              "optionValues": "={{ [$('Read baseline').first().json.draft.questions[0].options[1].option_id] }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4030e92f-5946-4188-8880-d220669c6864",
+      "name": "Pace requests 10",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        780
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "97dae042-5957-441a-a4c9-a3599e19ad29",
+      "name": "Read value update",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        780
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "1f28d035-a906-4546-aa8c-311f57e36919",
+      "name": "Check values only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        810,
+        780
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\nconst r=current.draft.logic_rules[0];check(same(r.values,[$('Read baseline').first().json.draft.questions[0].options[1].option_id]),'Values not changed');check(r.action==='end-survey' && r.condition==='equals' && r.question_id===$('Read baseline').first().json.draft.questions[0].question_id,'Other rule properties changed');\nreturn [{json:{...current,verified:'Check values only'}}];"
+      }
+    },
+    {
+      "id": "13ba4867-56ee-40f6-a1e0-ecb281a3fa4c",
+      "name": "Pace requests 11",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        540,
+        780
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "241f0406-1fe3-445c-82a6-723623f6d1c9",
+      "name": "Update only condition",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        270,
+        780
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "logicChanges": {
+          "change": [
+            {
+              "edit": "update",
+              "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}",
+              "ruleFields": [
+                "condition"
+              ],
+              "condition": "not-equals"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "20baab75-8e6a-4e3f-a24c-620a5c70deb1",
+      "name": "Pace requests 12",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        0,
+        780
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "6b15aa1f-913a-4b0f-a73a-1e11b09962c1",
+      "name": "Read condition update",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1040
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "3e551dea-cdef-4efe-9e31-46050b750144",
+      "name": "Check condition only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        270,
+        1040
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\nconst before=$('Read value update').first().json.draft.logic_rules[0];check(same(current.draft.logic_rules[0],{...before,condition:'not-equals'}),'Condition patch changed other properties');\nreturn [{json:{...current,verified:'Check condition only'}}];"
+      }
+    },
+    {
+      "id": "cd9595b7-a1c4-4835-bd1d-35c625e3b520",
+      "name": "Pace requests 13",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        540,
+        1040
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "4ee843ae-a1d0-457a-823f-56431d725d4d",
+      "name": "Translate survey and matrix",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        810,
+        1040
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "translationChanges": {
+          "change": [
+            {
+              "edit": "survey",
+              "locale": "de-DE",
+              "text": {
+                "title": "Lokaler Regressionstest"
+              }
+            },
+            {
+              "edit": "question",
+              "locale": "de-DE",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
+              "text": {
+                "question": "Service bewerten"
+              }
+            },
+            {
+              "edit": "option",
+              "locale": "de-DE",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
+              "optionField": "matrix_columns",
+              "optionId": "={{ $('Read baseline').first().json.draft.questions[3].matrix_columns[0].option_id }}",
+              "label": "Gut"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3d1f629c-5ea1-41ae-9445-2bb50ea36bd6",
+      "name": "Pace requests 14",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        1040
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "b02a5fc5-dbde-42fc-b70e-445e7b86d909",
+      "name": "Read translations",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        1040
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "f58e9a2a-0b78-414c-8b72-9c9342a0f2a7",
+      "name": "Check translations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        1040
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(JSON.stringify(current.draft).includes('Lokaler Regressionstest'),'Survey translation missing');check(JSON.stringify(current.draft).includes('Service bewerten'),'Question translation missing');check(JSON.stringify(current.draft).includes('Gut'),'Matrix translation missing');\nreturn [{json:{...current,verified:'Check translations'}}];"
+      }
+    },
+    {
+      "id": "0be3d85d-7305-4ffe-9b55-92bc548a2f7f",
+      "name": "Pace requests 15",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        1300
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "057817e9-c5b5-404e-b59f-574619dc0122",
+      "name": "Delete former target and matrix column",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        1300
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "questionChanges": {
+          "change": [
+            {
+              "edit": "delete",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[4].question_id }}"
+            }
+          ]
+        },
+        "optionChanges": {
+          "change": [
+            {
+              "edit": "delete",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
+              "optionField": "matrix_columns",
+              "optionId": "={{ $('Read baseline').first().json.draft.questions[3].matrix_columns[1].option_id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "749695ce-b2a1-4bdc-ba27-45540ae6966b",
+      "name": "Pace requests 16",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        1300
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "bbd6b243-efd8-4bd7-b4cc-844414d4e582",
+      "name": "Read deletions",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        810,
+        1300
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "184ea01e-9450-4eaf-a380-cced1b79e6ff",
+      "name": "Check surviving end rule",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        1300
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(current.draft.questions.length===5,'Question deletion failed');check(current.draft.logic_rules.length===1 && current.draft.logic_rules[0].rule_id===$('Read rules').first().json.draft.logic_rules[0].rule_id,'End rule deleted with old target');check(current.draft.questions.find(q=>q.question_id===$('Read baseline').first().json.draft.questions[3].question_id).matrix_columns.length===2,'Matrix deletion failed');\nreturn [{json:{...current,verified:'Check surviving end rule'}}];"
+      }
+    },
+    {
+      "id": "121bf176-735c-4d5a-8628-f234b6cd4089",
+      "name": "Pace requests 17",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        270,
+        1300
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "e3b1b784-767a-4c42-b843-aa67064b34fa",
+      "name": "Change question condition and values together",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1300
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "logicChanges": {
+          "change": [
+            {
+              "edit": "update",
+              "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}",
+              "ruleFields": [
+                "question",
+                "condition",
+                "values"
+              ],
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[1].question_id }}",
+              "condition": "equals",
+              "value": [
+                "false"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "097e6705-d11c-45f7-a81e-24f6fdf812b0",
+      "name": "Pace requests 18",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1560
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "97b18c29-b46f-43c2-9825-1198b4c5dbe7",
+      "name": "Read combined rule update",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        270,
+        1560
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "93c1c6ab-68ab-48e6-8f38-2a66f39916a0",
+      "name": "Check combined rule update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        1560
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\nconst r=current.draft.logic_rules[0];check(r.question_id===$('Read baseline').first().json.draft.questions[1].question_id && r.condition==='equals' && same(r.values,['false']),'Combined comparison update failed');check(r.action==='end-survey' && r.rule_id===$('Read rules').first().json.draft.logic_rules[0].rule_id,'Rule action or identity changed');\nreturn [{json:{...current,verified:'Check combined rule update'}}];"
+      }
+    },
+    {
+      "id": "73743896-6c42-44c2-9694-91169884ba20",
+      "name": "Pace requests 19",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        810,
+        1560
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "5a1ca117-1f8e-4014-8155-38ba2982bab0",
+      "name": "Add option dependent rule",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        1560
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "logicChanges": {
+          "change": [
+            {
+              "edit": "add",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "condition": "equals",
+              "optionValues": "={{ [$('Read baseline').first().json.draft.questions[0].options[1].option_id] }}",
+              "ruleAction": "end-survey"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9c07512d-e50c-491f-bea5-696904ab90fd",
+      "name": "Pace requests 20",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        1560
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "3bc15388-20c4-4b2a-9cbe-dec62483e974",
+      "name": "Read dependent rule",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        1560
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "2536a21f-ab45-4d61-a7a5-892519a96587",
+      "name": "Check two rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        1820
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(current.draft.logic_rules.length===2,'Dependent rule not created');\nreturn [{json:{...current,verified:'Check two rules'}}];"
+      }
+    },
+    {
+      "id": "d0158719-30b4-424d-bdff-5785160c4358",
+      "name": "Pace requests 21",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        1820
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "d5672d61-7df7-4018-a562-232e49d9ab47",
+      "name": "Delete referenced answer option",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        1820
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "optionChanges": {
+          "change": [
+            {
+              "edit": "delete",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "optionId": "={{ $('Read baseline').first().json.draft.questions[0].options[1].option_id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fd98db9c-5402-4374-9bd6-558390300f4c",
+      "name": "Pace requests 22",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        810,
+        1820
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "747a66f0-474a-4242-b299-33e6e11ecb42",
+      "name": "Read option deletion",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        540,
+        1820
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "f89ba896-1d4b-4652-8b0b-f6a0b43f2080",
+      "name": "Check dependent rule cleanup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        270,
+        1820
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(current.draft.logic_rules.length===2,'Option cleanup removed a rule');const dependent=current.draft.logic_rules.find(r=>r.question_id===$('Read baseline').first().json.draft.questions[0].question_id);check(dependent.values.length===0,'Deleted option still referenced');check(same(current.draft.logic_rules.find(r=>r.rule_id===$('Read rules').first().json.draft.logic_rules[0].rule_id),$('Read combined rule update').first().json.draft.logic_rules[0]),'Unrelated rule changed');check($('Delete referenced answer option').first().json.warnings.some(w=>w.includes('values cleared')),'Cleanup warning missing');\nreturn [{json:{...current,verified:'Check dependent rule cleanup'}}];"
+      }
+    },
+    {
+      "id": "bff18360-aa9a-4a9f-b7e5-611cf3dcd869",
+      "name": "Pace requests 23",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1820
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "03de77cc-6b72-4609-ad2a-a49396d7105c",
+      "name": "Delete remaining rules",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        0,
+        2080
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "logicChanges": {
+          "change": [
+            {
+              "edit": "delete",
+              "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}"
+            },
+            {
+              "edit": "delete",
+              "ruleId": "={{ $('Read dependent rule').first().json.draft.logic_rules[1].rule_id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "29fcb2aa-65bd-43b3-9747-0bdcfaea1cb6",
+      "name": "Pace requests 24",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        270,
+        2080
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "7741adec-bd7f-4674-8b0e-0a1197db936f",
+      "name": "Read final state",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        540,
+        2080
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "4d515468-820d-49ac-a5a8-a62c88c09ae0",
+      "name": "PASS — positive regression",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        810,
+        2080
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(current.draft.logic_rules.length===0,'Rule deletion failed');const c=current.draft.questions.find(q=>q.question_id===$('Read baseline').first().json.draft.questions[0].question_id);check(c.options.length===2,'Option deletion failed');check(current.published===null,'Test published a survey');\nreturn [{json:{...current,verified:'PASS — positive regression'}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 1": {
+      "main": [
+        [
+          {
+            "node": "Create fixture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create fixture": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 2": {
+      "main": [
+        [
+          {
+            "node": "Read baseline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read baseline": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 3": {
+      "main": [
+        [
+          {
+            "node": "Add and edit questions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add and edit questions": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 4": {
+      "main": [
+        [
+          {
+            "node": "Read additions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read additions": {
+      "main": [
+        [
+          {
+            "node": "Check additions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check additions": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 5": {
+      "main": [
+        [
+          {
+            "node": "Rename and reorder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rename and reorder": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 6": {
+      "main": [
+        [
+          {
+            "node": "Read rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read rules": {
+      "main": [
+        [
+          {
+            "node": "Check order and IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check order and IDs": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 7": {
+      "main": [
+        [
+          {
+            "node": "Update only rule action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update only rule action": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 8",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 8": {
+      "main": [
+        [
+          {
+            "node": "Read action update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read action update": {
+      "main": [
+        [
+          {
+            "node": "Check untouched comparison",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check untouched comparison": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 9",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 9": {
+      "main": [
+        [
+          {
+            "node": "Update only comparison values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update only comparison values": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 10": {
+      "main": [
+        [
+          {
+            "node": "Read value update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read value update": {
+      "main": [
+        [
+          {
+            "node": "Check values only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check values only": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 11",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 11": {
+      "main": [
+        [
+          {
+            "node": "Update only condition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update only condition": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 12": {
+      "main": [
+        [
+          {
+            "node": "Read condition update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read condition update": {
+      "main": [
+        [
+          {
+            "node": "Check condition only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check condition only": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 13",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 13": {
+      "main": [
+        [
+          {
+            "node": "Translate survey and matrix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Translate survey and matrix": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 14",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 14": {
+      "main": [
+        [
+          {
+            "node": "Read translations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read translations": {
+      "main": [
+        [
+          {
+            "node": "Check translations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check translations": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 15",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 15": {
+      "main": [
+        [
+          {
+            "node": "Delete former target and matrix column",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete former target and matrix column": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 16",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 16": {
+      "main": [
+        [
+          {
+            "node": "Read deletions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read deletions": {
+      "main": [
+        [
+          {
+            "node": "Check surviving end rule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check surviving end rule": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 17",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 17": {
+      "main": [
+        [
+          {
+            "node": "Change question condition and values together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Change question condition and values together": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 18",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 18": {
+      "main": [
+        [
+          {
+            "node": "Read combined rule update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read combined rule update": {
+      "main": [
+        [
+          {
+            "node": "Check combined rule update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check combined rule update": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 19",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 19": {
+      "main": [
+        [
+          {
+            "node": "Add option dependent rule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add option dependent rule": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 20",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 20": {
+      "main": [
+        [
+          {
+            "node": "Read dependent rule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read dependent rule": {
+      "main": [
+        [
+          {
+            "node": "Check two rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check two rules": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 21",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 21": {
+      "main": [
+        [
+          {
+            "node": "Delete referenced answer option",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete referenced answer option": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 22",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 22": {
+      "main": [
+        [
+          {
+            "node": "Read option deletion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read option deletion": {
+      "main": [
+        [
+          {
+            "node": "Check dependent rule cleanup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check dependent rule cleanup": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 23",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 23": {
+      "main": [
+        [
+          {
+            "node": "Delete remaining rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete remaining rules": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 24",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 24": {
+      "main": [
+        [
+          {
+            "node": "Read final state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read final state": {
+      "main": [
+        [
+          {
+            "node": "PASS — positive regression",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "active": false
+}

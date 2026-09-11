@@ -119,6 +119,7 @@ export const responseOperations: INodeProperties[] = [
 				},
 			},
 			{
+				// n8n's word for a list read; see `survey:getAll`.
 				name: 'Get Many',
 				value: 'getAll',
 				action: 'Get many responses',
@@ -550,7 +551,7 @@ export const responseFields: INodeProperties[] = [
 				name: 'answerFilters',
 				type: 'json',
 				default: '',
-				placeholder: '[{ "question_id": "q-…", "answer": "opt_…" }]',
+				placeholder: '[{ "question_id": "q_…", "answer": "opt_…" }]',
 				routing: {
 					send: {
 						preSend: [
@@ -606,13 +607,11 @@ export const responseFields: INodeProperties[] = [
 	{
 		displayName: 'Idempotency Key',
 		name: 'idempotencyKey',
-		type: 'string',
+		// Retain saved values without exposing a technical input in the editor.
+		type: 'hidden',
 		default: '',
 		displayOptions: {
 			show: { resource: ['response'], operation: ['delete', 'exportCharts', 'exportResponses'] },
 		},
-		placeholder: 'e.g. weekly-export-2026-08-16',
-		description:
-			'Key that deduplicates repeated writes for 24 hours. The key is tied to the data sent with it, so reusing one after changing any field fails instead of writing. Leave empty to have the node derive one from the execution, which makes every attempt of a retried write count once while a re-run counts again. See the <a href="https://docs.n8n.io/code/expressions/">expression docs</a> to derive one from the input item.',
 	},
 ];

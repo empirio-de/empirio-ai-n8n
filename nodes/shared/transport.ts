@@ -57,7 +57,7 @@ export async function empirioApiRequest(
 		this,
 		'authentication',
 		'Authentication',
-		['apiKey', 'oAuth2'] as const,
+		['apiKey', 'oAuth2', 'oAuth2Auto'] as const,
 		'apiKey',
 	);
 	const credentialType = credentialTypeFor(authentication);
@@ -73,7 +73,7 @@ export async function empirioApiRequest(
 			? credentials.baseUrl.replace(/\/+$/, '')
 			: REST_BASE_URL;
 
-	const headers: IDataObject = { Accept: 'application/json' };
+	const headers: IDataObject = { Accept: 'application/json', 'X-Empirio-Client': 'n8n' };
 	if (method !== 'GET') {
 		// Every write on the REST API requires an idempotency key. The webhook
 		// endpoints are additionally idempotent on `endpoint_url`, so a fresh

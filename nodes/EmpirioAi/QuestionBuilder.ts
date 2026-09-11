@@ -121,11 +121,12 @@ function labelList(
 		displayName,
 		name,
 		type: 'fixedCollection',
+		required: true,
 		typeOptions: { multipleValues: true, sortable: true },
 		placeholder,
 		default: {},
 		displayOptions: { show: { type: [...showForTypes] } },
-		description,
+		description: `Required. ${description.replace(/\.$/, '')}.`,
 		options: [
 			{
 				name: 'entry',
@@ -134,6 +135,7 @@ function labelList(
 					{
 						displayName: 'Label',
 						name: 'label',
+						required: true,
 						type: 'string',
 						default: '',
 						description: 'Text shown to the respondent (max 200 characters)',
@@ -177,6 +179,7 @@ export const questionEntryFields: INodeProperties[] = [
 	{
 		displayName: 'Type',
 		name: 'type',
+		required: true,
 		type: 'options',
 		options: QUESTION_TYPE_OPTIONS,
 		default: 'single-choice',
@@ -185,6 +188,7 @@ export const questionEntryFields: INodeProperties[] = [
 	{
 		displayName: 'Question',
 		name: 'question',
+		required: true,
 		type: 'string',
 		default: '',
 		placeholder: 'e.g. How satisfied are you with our support?',
@@ -255,6 +259,7 @@ export const questionEntryFields: INodeProperties[] = [
 	{
 		displayName: 'Content',
 		name: 'content',
+		required: true,
 		type: 'string',
 		typeOptions: { rows: 4 },
 		default: '',

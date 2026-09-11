@@ -52,6 +52,7 @@ export class EmpirioAiApi implements ICredentialType {
 			baseURL: '={{$credentials?.baseUrl}}',
 			url: '/me',
 			method: 'GET',
+			headers: { 'X-Empirio-Client': 'n8n' },
 		},
 	};
 }

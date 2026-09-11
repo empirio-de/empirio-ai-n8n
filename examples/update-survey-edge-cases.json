@@ -1,0 +1,1439 @@
+{
+  "name": "02 — Update Survey — Fehler und Wiederholungen",
+  "nodes": [
+    {
+      "id": "e33f067a-1b09-44cd-9f42-e0584ddfa715",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "747fba5b-3cd4-440f-8506-9a014e1530a1",
+      "name": "Pace requests 1",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        270,
+        0
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "2c1ef7a5-13e3-4ed3-a4f7-90c05de9cb20",
+      "name": "Create fixture",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        540,
+        0
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "create",
+        "mode": "manual",
+        "title": "=02 — Update Survey — Fehler und Wiederholungen — {{$execution.id}}",
+        "questionInput": "builder",
+        "questionsBuilder": {
+          "question": [
+            {
+              "type": "single-choice",
+              "question": "Contact channel?",
+              "answerOptions": {
+                "entry": [
+                  {
+                    "label": "Email"
+                  },
+                  {
+                    "label": "Phone"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "yes-no",
+              "question": "Continue?"
+            },
+            {
+              "type": "rating",
+              "question": "Service score?",
+              "max": 5
+            },
+            {
+              "type": "matrix",
+              "question": "Rate the service",
+              "matrixRows": {
+                "entry": [
+                  {
+                    "label": "Speed"
+                  },
+                  {
+                    "label": "Quality"
+                  }
+                ]
+              },
+              "matrixColumns": {
+                "entry": [
+                  {
+                    "label": "Good"
+                  },
+                  {
+                    "label": "Bad"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "question": "Temporary follow-up?"
+            }
+          ]
+        },
+        "additionalFields": {
+          "multiLanguageEnabled": true,
+          "additionalLocales": "de-DE"
+        }
+      }
+    },
+    {
+      "id": "9955f5db-798d-4bab-b1b4-0acfbff015ff",
+      "name": "Pace requests 2",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        810,
+        0
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "226efcaa-051d-4165-81b3-eaeffade5718",
+      "name": "Read baseline",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        0
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "9ef7a342-367a-45b1-a973-1c9fc9a9848f",
+      "name": "Pace requests 3",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        0
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "01ba6af4-65b9-4ee6-a980-2454f2e5615e",
+      "name": "Incomplete option order",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        0
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "optionChanges": {
+          "change": [
+            {
+              "edit": "reorder",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "order": "={{ [$('Read baseline').first().json.draft.questions[0].options[0].option_id] }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "10ff02b1-ea06-483a-87bc-cbc0d97c030e",
+      "name": "Check error Incomplete option order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(Boolean(current.error),'Invalid update unexpectedly succeeded');check(/every|order|Bad request/i.test(JSON.stringify(current.error)),'Unexpected error: '+JSON.stringify(current.error));\nreturn [{json:{...current,verified:'Check error Incomplete option order'}}];"
+      }
+    },
+    {
+      "id": "c56eb9bd-66e7-4b36-89b5-c2d6d24540b0",
+      "name": "Pace requests 4",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        260
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "ad18e5ef-814b-4641-99de-5769df170269",
+      "name": "Read after Incomplete option order",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        260
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "1b15da89-f077-4ae9-b71e-087f8b2c6849",
+      "name": "Check atomicity Incomplete option order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        810,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(same(current.draft,$('Read baseline').first().json.draft),'Failed update changed the draft');\nreturn [{json:{...current,verified:'Check atomicity Incomplete option order'}}];"
+      }
+    },
+    {
+      "id": "04856650-e44f-4f8f-bcb2-51ad1e1f9dc6",
+      "name": "Pace requests 5",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "29269f2f-f39e-4fb2-b32b-ee7e9997d107",
+      "name": "Duplicate option IDs",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        270,
+        260
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "optionChanges": {
+          "change": [
+            {
+              "edit": "reorder",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "order": "={{ [$('Read baseline').first().json.draft.questions[0].options[0].option_id,$('Read baseline').first().json.draft.questions[0].options[0].option_id] }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "da9a9e28-09e5-4f8c-bb60-42acf6a2f08d",
+      "name": "Check error Duplicate option IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(Boolean(current.error),'Invalid update unexpectedly succeeded');check(/once|order/i.test(JSON.stringify(current.error)),'Unexpected error: '+JSON.stringify(current.error));\nreturn [{json:{...current,verified:'Check error Duplicate option IDs'}}];"
+      }
+    },
+    {
+      "id": "d201cc9d-c757-4f76-b12b-c7032701abfd",
+      "name": "Pace requests 6",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        0,
+        520
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "13a3c8b9-14da-4ecd-b4d7-74f980b6e781",
+      "name": "Read after Duplicate option IDs",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        270,
+        520
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "1b654631-fe4e-47f7-9651-3bb2396ea9da",
+      "name": "Check atomicity Duplicate option IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        520
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(same(current.draft,$('Read baseline').first().json.draft),'Failed update changed the draft');\nreturn [{json:{...current,verified:'Check atomicity Duplicate option IDs'}}];"
+      }
+    },
+    {
+      "id": "5bbb5522-0bd8-41aa-a41c-90dded30dc31",
+      "name": "Pace requests 7",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        810,
+        520
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "861f4ea5-f550-4cec-be82-ccaa9919db1c",
+      "name": "Incomplete question order",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        520
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "questionChanges": {
+          "change": [
+            {
+              "edit": "reorder",
+              "order": "={{ [$('Read baseline').first().json.draft.questions[0].question_id] }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bd120112-6059-4e58-b685-7d5f66c0b4d5",
+      "name": "Check error Incomplete question order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1350,
+        520
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(Boolean(current.error),'Invalid update unexpectedly succeeded');check(/every|order|Bad request/i.test(JSON.stringify(current.error)),'Unexpected error: '+JSON.stringify(current.error));\nreturn [{json:{...current,verified:'Check error Incomplete question order'}}];"
+      }
+    },
+    {
+      "id": "2bdaf70b-40bd-436c-9cd5-7a482dac5dd3",
+      "name": "Pace requests 8",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        520
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "423556f2-2444-45b6-8626-492b02834c8c",
+      "name": "Read after Incomplete question order",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        780
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "b4d255e4-7f72-48dc-81b2-d2bcd1045db6",
+      "name": "Check atomicity Incomplete question order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1350,
+        780
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(same(current.draft,$('Read baseline').first().json.draft),'Failed update changed the draft');\nreturn [{json:{...current,verified:'Check atomicity Incomplete question order'}}];"
+      }
+    },
+    {
+      "id": "6398eb01-cd5f-4333-bc48-f50d416815e1",
+      "name": "Pace requests 9",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        780
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "33e8e3dd-3b90-43a5-afbb-0adfb195d537",
+      "name": "Invalid batch with valid rename",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        810,
+        780
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "questionChanges": {
+          "change": [
+            {
+              "edit": "update",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "updateFields": {
+                "question": "MUST NOT PERSIST"
+              }
+            }
+          ]
+        },
+        "optionChanges": {
+          "change": [
+            {
+              "edit": "rename",
+              "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
+              "optionId": "opt_missing",
+              "label": "MUST NOT PERSIST"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a9e4d4e0-f8b4-473f-a814-45c31a0a5fe1",
+      "name": "Check error Invalid batch with valid rename",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        780
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(Boolean(current.error),'Invalid update unexpectedly succeeded');check(/not found|unknown|invalid|Bad request/i.test(JSON.stringify(current.error)),'Unexpected error: '+JSON.stringify(current.error));\nreturn [{json:{...current,verified:'Check error Invalid batch with valid rename'}}];"
+      }
+    },
+    {
+      "id": "d71bbb54-3012-4354-b30e-101588e25308",
+      "name": "Pace requests 10",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        270,
+        780
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "9165d361-7c89-4d64-8773-4cdc53fa17a9",
+      "name": "Read after Invalid batch with valid rename",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        0,
+        780
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "55a228c0-4294-4703-8ebf-8414e69b4b6b",
+      "name": "Check atomicity Invalid batch with valid rename",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        1040
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(same(current.draft,$('Read baseline').first().json.draft),'Failed update changed the draft');\nreturn [{json:{...current,verified:'Check atomicity Invalid batch with valid rename'}}];"
+      }
+    },
+    {
+      "id": "389057ac-7f48-4bf0-996d-fab5ab10aa09",
+      "name": "Pace requests 11",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        270,
+        1040
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "5013b527-d723-41a7-9667-8a41d3ef1e5e",
+      "name": "Missing target for skip",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        540,
+        1040
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "logicChanges": {
+          "change": [
+            {
+              "edit": "update",
+              "ruleId": "rule_missing",
+              "ruleFields": [
+                "action"
+              ],
+              "ruleAction": "skip-to",
+              "targetQuestionId": "={{ '' }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "2a893014-97de-4ac6-a1e8-61445bf4501f",
+      "name": "Check error Missing target for skip",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        810,
+        1040
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(Boolean(current.error),'Invalid update unexpectedly succeeded');check(/target/i.test(JSON.stringify(current.error)),'Unexpected error: '+JSON.stringify(current.error));\nreturn [{json:{...current,verified:'Check error Missing target for skip'}}];"
+      }
+    },
+    {
+      "id": "825e5856-598b-4b54-8348-5c93f5839be4",
+      "name": "Pace requests 12",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        1040
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "39748355-0026-4147-b13d-3e50a39f0441",
+      "name": "Read after Missing target for skip",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        1040
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "407585bb-57c7-4b6c-99d4-8a4fe9307e46",
+      "name": "Check atomicity Missing target for skip",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        1040
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(same(current.draft,$('Read baseline').first().json.draft),'Failed update changed the draft');\nreturn [{json:{...current,verified:'Check atomicity Missing target for skip'}}];"
+      }
+    },
+    {
+      "id": "403bfccd-5fb2-48ae-ae3e-131235d023f3",
+      "name": "Pace requests 13",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        1300
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "7b486378-fb6c-4cd7-9779-ad32efdc03d7",
+      "name": "Add with explicit key",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1350,
+        1300
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "questionChanges": {
+          "change": [
+            {
+              "edit": "add",
+              "type": "text",
+              "question": "Added exactly once"
+            }
+          ]
+        },
+        "idempotencyKey": "=local-regression-{{$execution.id}}"
+      }
+    },
+    {
+      "id": "936521c9-8512-4a2b-b203-b34b1cfc0c7e",
+      "name": "Pace requests 14",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        1300
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "5e789aaf-dd52-4d34-be6c-0d8e66466b68",
+      "name": "Replay identical request",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        810,
+        1300
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "questionChanges": {
+          "change": [
+            {
+              "edit": "add",
+              "type": "text",
+              "question": "Added exactly once"
+            }
+          ]
+        },
+        "idempotencyKey": "=local-regression-{{$execution.id}}"
+      }
+    },
+    {
+      "id": "bcedf543-f7cf-4708-996b-d79d846104b4",
+      "name": "Pace requests 15",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        540,
+        1300
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "0c4dae71-ba5b-4d3c-bb46-373fe899774b",
+      "name": "Read replay",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        270,
+        1300
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "cf81f884-0bb1-4e70-b241-b40c783b8fbe",
+      "name": "Check idempotent replay",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        1300
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(current.draft.questions.length===6,'Replay added a second question');check(same($('Add with explicit key').first().json,$('Replay identical request').first().json),'Replay response changed');\nreturn [{json:{...current,verified:'Check idempotent replay'}}];"
+      }
+    },
+    {
+      "id": "480f07c2-bb34-4642-947b-466b9b999a0e",
+      "name": "Pace requests 16",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1560
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "be771bd9-b2a1-4af6-aa44-9b08faddd4c2",
+      "name": "Conflicting key",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        270,
+        1560
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "update",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        },
+        "mode": "manual",
+        "editInput": "builder",
+        "questionChanges": {
+          "change": [
+            {
+              "edit": "add",
+              "type": "text",
+              "question": "MUST NOT PERSIST"
+            }
+          ]
+        },
+        "idempotencyKey": "=local-regression-{{$execution.id}}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "886901ee-86be-45f0-8687-b333e0e9a037",
+      "name": "Check conflict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        1560
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(Boolean(current.error),'Conflicting key was accepted');\nreturn [{json:{...current,verified:'Check conflict'}}];"
+      }
+    },
+    {
+      "id": "7a23428a-cac6-46e0-aedf-0225bb5ea84e",
+      "name": "Pace requests 17",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        810,
+        1560
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "62a7a81a-3f22-455f-b4bf-b4f589269d3d",
+      "name": "Read conflict",
+      "type": "CUSTOM.empirioAi",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        1560
+      ],
+      "parameters": {
+        "resource": "survey",
+        "operation": "get",
+        "surveyId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Create fixture').first().json.id }}"
+        }
+      }
+    },
+    {
+      "id": "0a183016-1524-4910-82bb-fc663bc521ca",
+      "name": "PASS — error regression",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1350,
+        1560
+      ],
+      "parameters": {
+        "jsCode": "const current=$input.first().json;\nfunction check(ok,message){if(!ok)throw new Error(message);}\nfunction canonical(v){return Array.isArray(v)?v.map(canonical):v && typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}\nfunction same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}\ncheck(same(current.draft,$('Read replay').first().json.draft),'Conflicting request changed survey');check(current.published===null,'Test published a survey');\nreturn [{json:{...current,verified:'PASS — error regression'}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 1": {
+      "main": [
+        [
+          {
+            "node": "Create fixture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create fixture": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 2": {
+      "main": [
+        [
+          {
+            "node": "Read baseline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read baseline": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 3": {
+      "main": [
+        [
+          {
+            "node": "Incomplete option order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incomplete option order": {
+      "main": [
+        [
+          {
+            "node": "Check error Incomplete option order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check error Incomplete option order": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 4": {
+      "main": [
+        [
+          {
+            "node": "Read after Incomplete option order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read after Incomplete option order": {
+      "main": [
+        [
+          {
+            "node": "Check atomicity Incomplete option order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check atomicity Incomplete option order": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 5": {
+      "main": [
+        [
+          {
+            "node": "Duplicate option IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate option IDs": {
+      "main": [
+        [
+          {
+            "node": "Check error Duplicate option IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check error Duplicate option IDs": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 6": {
+      "main": [
+        [
+          {
+            "node": "Read after Duplicate option IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read after Duplicate option IDs": {
+      "main": [
+        [
+          {
+            "node": "Check atomicity Duplicate option IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check atomicity Duplicate option IDs": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 7": {
+      "main": [
+        [
+          {
+            "node": "Incomplete question order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incomplete question order": {
+      "main": [
+        [
+          {
+            "node": "Check error Incomplete question order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check error Incomplete question order": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 8",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 8": {
+      "main": [
+        [
+          {
+            "node": "Read after Incomplete question order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read after Incomplete question order": {
+      "main": [
+        [
+          {
+            "node": "Check atomicity Incomplete question order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check atomicity Incomplete question order": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 9",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 9": {
+      "main": [
+        [
+          {
+            "node": "Invalid batch with valid rename",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invalid batch with valid rename": {
+      "main": [
+        [
+          {
+            "node": "Check error Invalid batch with valid rename",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check error Invalid batch with valid rename": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 10": {
+      "main": [
+        [
+          {
+            "node": "Read after Invalid batch with valid rename",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read after Invalid batch with valid rename": {
+      "main": [
+        [
+          {
+            "node": "Check atomicity Invalid batch with valid rename",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check atomicity Invalid batch with valid rename": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 11",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 11": {
+      "main": [
+        [
+          {
+            "node": "Missing target for skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Missing target for skip": {
+      "main": [
+        [
+          {
+            "node": "Check error Missing target for skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check error Missing target for skip": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 12": {
+      "main": [
+        [
+          {
+            "node": "Read after Missing target for skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read after Missing target for skip": {
+      "main": [
+        [
+          {
+            "node": "Check atomicity Missing target for skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check atomicity Missing target for skip": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 13",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 13": {
+      "main": [
+        [
+          {
+            "node": "Add with explicit key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add with explicit key": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 14",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 14": {
+      "main": [
+        [
+          {
+            "node": "Replay identical request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replay identical request": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 15",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 15": {
+      "main": [
+        [
+          {
+            "node": "Read replay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read replay": {
+      "main": [
+        [
+          {
+            "node": "Check idempotent replay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check idempotent replay": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 16",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 16": {
+      "main": [
+        [
+          {
+            "node": "Conflicting key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conflicting key": {
+      "main": [
+        [
+          {
+            "node": "Check conflict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check conflict": {
+      "main": [
+        [
+          {
+            "node": "Pace requests 17",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pace requests 17": {
+      "main": [
+        [
+          {
+            "node": "Read conflict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read conflict": {
+      "main": [
+        [
+          {
+            "node": "PASS — error regression",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "active": false
+}

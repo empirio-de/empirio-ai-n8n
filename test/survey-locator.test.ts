@@ -135,6 +135,27 @@ describe('survey locator guard', () => {
 		expect(request).toEqual({ url: '' });
 	});
 
+	it('refuses an ID that carries a path separator, in either encoding', async () => {
+		// The escape the platform cannot undo: its proxy decodes `%2F` into a
+		// real separator before any server code runs, so both shapes would be
+		// answered by `responses_list` instead of the operation named here.
+		const escaped = '3f8d4b21-7a95-4c6e-89b1-2d5e7f1c9a34/responses';
+		await expect(
+			runGuard({ resource: 'survey', operation: 'get' }, { __rl: true, mode: 'id', value: escaped }),
+		).rejects.toThrow(/single path segment/);
+		await expect(
+			runGuard(
+				{ resource: 'survey', operation: 'get' },
+				{ __rl: true, mode: 'id', value: '3f8d4b21-7a95-4c6e-89b1-2d5e7f1c9a34%2Fresponses' },
+			),
+		).rejects.toThrow(/single path segment/);
+		// Also when the workflow stores the parameter as a bare string, which
+		// carries no mode to exempt it.
+		await expect(
+			runGuard({ resource: 'survey', operation: 'get' }, escaped),
+		).rejects.toThrow(/single path segment/);
+	});
+
 	it('lets a URL-mode locator through, since the path extracts the ID from it', async () => {
 		await expect(
 			runGuard(

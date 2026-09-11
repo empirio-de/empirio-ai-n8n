@@ -1,7 +1,15 @@
 import { NodeConnectionTypes, type INodeType, type INodeTypeDescription } from 'n8n-workflow';
 
-import { BASE_URL_EXPRESSION, CREDENTIAL_TYPES } from '../shared/constants';
-import { getQuestions } from './QuestionOptions';
+import { BASE_URL_EXPRESSION, CREDENTIAL_TYPES, NODE_DESCRIPTION } from '../shared/constants';
+import {
+	getDraftQuestions,
+	getLogicRules,
+	getOptionQuestions,
+	getBuilderQuestionOptions,
+	getBuilderRuleOptions,
+	getQuestions,
+	getSurveyLocales,
+} from './QuestionOptions';
 import { responseFields, responseOperations } from './ResponseDescription';
 import { searchSurveys } from './SurveyLocator';
 import { surveyFields, surveyOperations } from './SurveyDescription';
@@ -14,7 +22,7 @@ export class EmpirioAi implements INodeType {
 		group: ['input'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Create surveys and analyze results with empirio.ai',
+		description: NODE_DESCRIPTION,
 		defaults: {
 			name: 'empirio.ai',
 		},
@@ -22,6 +30,11 @@ export class EmpirioAi implements INodeType {
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
 		credentials: [
+			{
+				name: CREDENTIAL_TYPES.oauth2Auto,
+				required: true,
+				displayOptions: { show: { authentication: ['oAuth2Auto'] } },
+			},
 			{
 				name: CREDENTIAL_TYPES.apiKey,
 				required: true,
@@ -37,6 +50,7 @@ export class EmpirioAi implements INodeType {
 			baseURL: BASE_URL_EXPRESSION,
 			headers: {
 				Accept: 'application/json',
+				'X-Empirio-Client': 'n8n',
 				'Content-Type': 'application/json',
 			},
 			// Without this, axios serialises array query parameters as
@@ -53,35 +67,30 @@ export class EmpirioAi implements INodeType {
 				name: 'authentication',
 				type: 'options',
 				options: [
+					{ name: 'OAuth2 (Automatic)', value: 'oAuth2Auto' },
 					{
 						name: 'API Key',
 						value: 'apiKey',
 					},
 					{
-						name: 'OAuth2',
+						name: 'OAuth2 (Own Client)',
 						value: 'oAuth2',
 					},
 				],
 				default: 'apiKey',
 			},
 			{
+				// Questions, answer options, logic rules and translations are edited
+				// through Survey → Update, whose builder reuses their forms.
 				displayName: 'Resource',
 				name: 'resource',
 				type: 'options',
 				noDataExpression: true,
-				options: [
-				// Survey first, not alphabetical: it is where a workflow starts, and
-				// the response operations only make sense once one exists.
-					{
-						name: 'Survey',
-						value: 'survey',
-					},
-					{
-						name: 'Response',
-						value: 'response',
-					},
-				],
 				default: 'survey',
+				options: [
+					{ name: 'Response', value: 'response' },
+					{ name: 'Survey', value: 'survey' },
+				],
 			},
 
 			...surveyOperations,
@@ -98,6 +107,12 @@ export class EmpirioAi implements INodeType {
 		},
 		loadOptions: {
 			getQuestions,
+			getDraftQuestions,
+			getOptionQuestions,
+			getBuilderQuestionOptions,
+			getBuilderRuleOptions,
+			getLogicRules,
+			getSurveyLocales,
 		},
 	};
 }

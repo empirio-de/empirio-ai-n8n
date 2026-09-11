@@ -200,6 +200,19 @@ describe('Authentication', () => {
 			'/me',
 		);
 
+	it.each(['apiKey', 'oAuth2'])('identifies programmatic requests with %s authentication', async (authentication) => {
+		let headers: unknown;
+		await empirioApiRequest.call({
+			...context({ authentication }),
+			getCredentials: async () => ({ baseUrl: 'https://example.invalid/rest/v1' }),
+			helpers: { httpRequestWithAuthentication: async (_type: string, options: { headers: unknown }) => {
+				headers = options.headers;
+				return { ok: true, data: {} };
+			} },
+		} as never, 'GET', '/me');
+		expect(headers).toMatchObject({ 'X-Empirio-Client': 'n8n' });
+	});
+
 	it('accepts both methods the selector offers', async () => {
 		await expect(call('apiKey')).resolves.toEqual({});
 		await expect(call('oAuth2')).resolves.toEqual({});

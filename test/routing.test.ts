@@ -53,8 +53,9 @@ function sendMapping(parameters: Record<string, unknown>) {
 }
 
 describe('node description', () => {
-	it('declares both credentials, one per authentication method', () => {
+	it('declares each credential for its authentication method', () => {
 		expect(new EmpirioAi().description.credentials).toEqual([
+			{ name: 'empirioAiOAuth2AutoApi', required: true, displayOptions: { show: { authentication: ['oAuth2Auto'] } } },
 			{
 				name: 'empirioAiApi',
 				required: true,
@@ -66,6 +67,12 @@ describe('node description', () => {
 				displayOptions: { show: { authentication: ['oAuth2'] } },
 			},
 		]);
+	});
+
+	it('identifies declarative requests for admin reporting', () => {
+		expect(new EmpirioAi().description.requestDefaults?.headers).toMatchObject({
+			'X-Empirio-Client': 'n8n',
+		});
 	});
 
 	it('resolves the base URL from the selected credential', () => {
@@ -253,12 +260,6 @@ describe('survey routing', () => {
 // of entries, and used to accept an object — or a bare `42` — and forward it.
 const JSON_BODY_FIELDS = [
 	{
-		path: 'additionalFields.endPage',
-		displayName: 'End Page',
-		property: 'end_page',
-		sample: { title: 'Danke!' } as unknown,
-	},
-	{
 		path: 'additionalFields.logicRules',
 		displayName: 'Logic Rules',
 		property: 'logic_rules',
@@ -271,18 +272,6 @@ const JSON_BODY_FIELDS = [
 		displayName: 'Translations',
 		property: 'translations',
 		sample: { metadata: { 'en-US': { title: 'Title' } } } as unknown,
-	},
-	{
-		path: 'additionalFields.welcomePage',
-		displayName: 'Welcome Page',
-		property: 'welcome_page',
-		sample: { title: 'Willkommen!' } as unknown,
-	},
-	{
-		path: 'updateFields.endPage',
-		displayName: 'End Page',
-		property: 'end_page',
-		sample: { title: 'Danke!' } as unknown,
 	},
 	{
 		path: 'updateFields.logicRuleOperations',
@@ -303,22 +292,10 @@ const JSON_BODY_FIELDS = [
 		sample: [{ op: 'delete', question_id: 'q_1' }] as unknown,
 	},
 	{
-		path: 'updateFields.settings',
-		displayName: 'Settings',
-		property: 'settings',
-		sample: { show_progress: true } as unknown,
-	},
-	{
 		path: 'updateFields.translations',
 		displayName: 'Translations',
 		property: 'translations',
 		sample: { metadata: { 'en-US': { title: 'Survey' } } } as unknown,
-	},
-	{
-		path: 'updateFields.welcomePage',
-		displayName: 'Welcome Page',
-		property: 'welcome_page',
-		sample: { title: 'Willkommen!' } as unknown,
 	},
 	{
 		path: 'options.answerFilters',
@@ -1407,5 +1384,97 @@ describe('setAiTitleIntoBody', () => {
 			mode: 'ai',
 			metadata: { description: 'nur Beschreibung', title: 'AI Titel' },
 		});
+	});
+});
+
+/**
+ * The sections whose keys are a fixed list — `settings`, `welcome_page`,
+ * `end_page` — were JSON fields until they became collections, and
+ * `setSectionIntoBody` is what puts a collection back where the API expects it.
+ *
+ * What it has to get right is the three-state distinction the whole design
+ * rests on. A collection reports only the fields an author added, so a setting
+ * left out keeps its stored value while `false` turns it off; and a section
+ * with nothing in it must not be sent at all, because an empty `settings: {}`
+ * is a change that asks for nothing and the API refuses it naming a key the
+ * author never typed.
+ */
+describe('section collections', () => {
+	const SECTIONS = [
+		{
+			path: 'updateFields.settings',
+			property: 'settings',
+			added: { showProgress: false, masterLocale: 'de-DE' },
+			expected: { show_progress: false, master_locale: 'de-DE' },
+		},
+		{
+			path: 'updateFields.endPage',
+			property: 'end_page',
+			added: { showButton: true, buttonText: 'Zur Website' },
+			expected: { show_button: true, button_text: 'Zur Website' },
+		},
+		{
+			path: 'additionalFields.welcomePage',
+			property: 'welcome_page',
+			added: { enabled: true, title: '  Willkommen  ' },
+			expected: { enabled: true, title: 'Willkommen' },
+		},
+	];
+
+	const preSendFor = (path: string) => {
+		const [collection, option] = path.split('.');
+		const parent = properties.find((candidate) => candidate.name === collection);
+		const field = ((parent?.options ?? []) as INodeProperties[]).find(
+			(candidate) => candidate.name === option,
+		);
+		const preSend = field?.routing?.send?.preSend ?? [];
+		expect(preSend).toHaveLength(1);
+		return preSend[0] as (
+			this: unknown,
+			options: { body?: Record<string, unknown> },
+		) => Promise<{ body: Record<string, unknown> }>;
+	};
+
+	const run = async (path: string, collected: Record<string, unknown>) =>
+		preSendFor(path).call({ getNodeParameter: () => collected } as never, {
+			body: { mode: 'manual' },
+		});
+
+	for (const { path, property, added, expected } of SECTIONS) {
+		it(`puts ${path} on the body as "${property}", in the API's spelling`, async () => {
+			const options = await run(path, added);
+
+			expect(options.body).toEqual({ mode: 'manual', [property]: expected });
+		});
+
+		it(`leaves ${property} off the body when nothing was added`, async () => {
+			const options = await run(path, {});
+
+			expect(options.body).toEqual({ mode: 'manual' });
+		});
+
+		it(`leaves ${property} off the body when every added field is blank`, async () => {
+			const blank = Object.fromEntries(Object.keys(added).map((key) => [key, '   ']));
+			const options = await run(path, blank);
+
+			expect(options.body).toEqual({ mode: 'manual' });
+		});
+	}
+
+	it('keeps `false`, which is an answer, where it drops a blank string', async () => {
+		// The distinction that cannot be got wrong: a patch saying `false` turns a
+		// setting off, and a field the author never added must not become one.
+		const options = await run('updateFields.settings', {
+			hideBranding: false,
+			showProgress: '',
+		});
+
+		expect(options.body).toEqual({ mode: 'manual', settings: { hide_branding: false } });
+	});
+
+	it('keeps an empty language list, which is also an answer', async () => {
+		const options = await run('updateFields.settings', { additionalLocales: [] });
+
+		expect(options.body).toEqual({ mode: 'manual', settings: { additional_locales: [] } });
 	});
 });

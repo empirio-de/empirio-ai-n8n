@@ -11,7 +11,7 @@ import {
 	type IWebhookResponseData,
 } from 'n8n-workflow';
 
-import { CREDENTIAL_TYPES } from '../shared/constants';
+import { CREDENTIAL_TYPES, NODE_DESCRIPTION } from '../shared/constants';
 import { searchSurveys, surveyLocator } from '../EmpirioAi/SurveyLocator';
 import { type AnswerCellEntry, buildFlatAnswers } from '../shared/flat-answers';
 import { readChoice, readToggle } from '../shared/parameters';
@@ -91,13 +91,19 @@ export class EmpirioAiTrigger implements INodeType {
 		group: ['trigger'],
 		version: 1,
 		subtitle: 'Survey response submitted',
-		description: 'Starts the workflow when a response is submitted to an empirio.ai survey',
+		// About the whole app, not this trigger: see NODE_DESCRIPTION.
+		description: NODE_DESCRIPTION,
 		defaults: {
 			name: 'empirio.ai Trigger',
 		},
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
 		credentials: [
+			{
+				name: CREDENTIAL_TYPES.oauth2Auto,
+				required: true,
+				displayOptions: { show: { authentication: ['oAuth2Auto'] } },
+			},
 			{
 				name: CREDENTIAL_TYPES.apiKey,
 				required: true,
@@ -123,18 +129,37 @@ export class EmpirioAiTrigger implements INodeType {
 				name: 'authentication',
 				type: 'options',
 				options: [
+					{ name: 'OAuth2 (Automatic)', value: 'oAuth2Auto' },
 					{
 						name: 'API Key',
 						value: 'apiKey',
 					},
 					{
-						name: 'OAuth2',
+						name: 'OAuth2 (Own Client)',
 						value: 'oAuth2',
 					},
 				],
 				default: 'apiKey',
 			},
 			surveyLocator,
+			{
+				// n8n's node panel names a trigger's entries after the options of
+				// the parameter displayed as "Event" — without one it lists the
+				// generic "On new empirio.ai event". empirio delivers a single event,
+				// so there is nothing to choose yet.
+				displayName: 'Event',
+				name: 'event',
+				type: 'options',
+				noDataExpression: true,
+				options: [
+					{
+						name: 'Response Submitted',
+						value: 'survey.response.submitted',
+						description: 'Triggers when a respondent submits a response to the survey',
+					},
+				],
+				default: 'survey.response.submitted',
+			},
 			{
 				displayName: 'Output',
 				name: 'output',
@@ -212,11 +237,7 @@ export class EmpirioAiTrigger implements INodeType {
 					this.getNodeParameter('surveyId', undefined, { extractValue: true }),
 				);
 
-				const response = await empirioApiRequest.call(
-					this,
-					'GET',
-					`/surveys/${surveyId}/webhooks`,
-				);
+				const response = await empirioApiRequest.call(this, 'GET', `/surveys/${surveyId}/webhooks`);
 				const registered = (response.webhooks ?? []) as RegisteredWebhook[];
 				const match = registered.find((webhook) => webhook.endpoint_url === webhookUrl);
 

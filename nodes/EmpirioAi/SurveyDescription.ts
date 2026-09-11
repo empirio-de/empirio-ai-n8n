@@ -9,11 +9,14 @@ import {
 	setCreateLogoIntoBody,
 	setLogoUrlIntoBody,
 	setScheduleIntoBody,
+	setSectionIntoBody,
 	setIdempotencyKey,
 } from './GenericFunctions';
+import { masterLocaleOptions, supportedLocaleOptions } from './LocaleOptions';
 import { getOffsetPaginator } from './Pagination';
 import { questionEntryFields } from './QuestionBuilder';
 import { surveyLocator } from './SurveyLocator';
+import { updateBuilderFields, buildUpdateIntoBody } from './UpdateBuilder';
 
 /** Every successful REST v1 payload sits under `data`. */
 const unwrapData: NonNullable<INodeProperties['routing']>['output'] = {
@@ -94,6 +97,9 @@ export const surveyOperations: INodeProperties[] = [
 				},
 			},
 			{
+				// "Get Many" is n8n's own word for a list read, and its linter holds
+				// every node to it. MCP and REST say `list_*`, Make says "List": each
+				// integration follows its platform rather than the other surfaces.
 				name: 'Get Many',
 				value: 'getAll',
 				action: 'Get many surveys',
@@ -184,7 +190,7 @@ export const surveyOperations: INodeProperties[] = [
 				description: 'Apply changes to the working draft without publishing them',
 				routing: {
 					request: { method: 'PATCH', url: '=/surveys/{{$parameter.surveyId}}' },
-					send: { preSend: [setIdempotencyKey] },
+					send: { preSend: [buildUpdateIntoBody, setIdempotencyKey] },
 					output: unwrapData,
 				},
 			},
@@ -193,6 +199,7 @@ export const surveyOperations: INodeProperties[] = [
 ];
 
 export const surveyFields: INodeProperties[] = [
+	...updateBuilderFields,
 	{
 		...surveyLocator,
 		// Registered here and not on the shared locator itself: the trigger node
@@ -292,6 +299,7 @@ export const surveyFields: INodeProperties[] = [
 	{
 		displayName: 'Mode',
 		name: 'mode',
+		required: true,
 		type: 'options',
 		options: [
 			{
@@ -389,7 +397,8 @@ export const surveyFields: INodeProperties[] = [
 		displayName: 'Question List',
 		name: 'questionsBuilder',
 		type: 'fixedCollection',
-		typeOptions: { multipleValues: true, sortable: true },
+		required: true,
+		typeOptions: { multipleValues: true, sortable: true, minRequiredFields: 1 },
 		placeholder: 'Add Question',
 		default: {},
 		displayOptions: {
@@ -413,6 +422,7 @@ export const surveyFields: INodeProperties[] = [
 		displayName: 'Questions (JSON)',
 		name: 'questions',
 		type: 'json',
+		required: true,
 		// Blank, not `[]`. This was the one control in the node pre-filled with a
 		// value the node itself refuses — `questionsFromJson` answers *"A survey
 		// needs at least one question"* to an empty list and to a blank alike, so
@@ -468,12 +478,12 @@ export const surveyFields: INodeProperties[] = [
 					'Whether supported question types move the respondent on automatically after an answer',
 			},
 			{
+				// Preserve saved mappings without offering an editable field.
 				displayName: 'Description',
 				name: 'description',
-				type: 'string',
+				type: 'hidden',
 				default: '',
 				routing: { send: { type: 'body', property: 'metadata.description' } },
-				description: 'Survey description shown in intro contexts',
 			},
 			{
 				displayName: 'Display Mode',
@@ -487,17 +497,108 @@ export const surveyFields: INodeProperties[] = [
 			{
 				displayName: 'End Page',
 				name: 'endPage',
-				type: 'json',
-				default: '',
+				type: 'collection',
+				placeholder: 'Add Field',
+				default: {},
 				routing: {
 					send: {
 						preSend: [
-							parseJsonIntoBody('additionalFields.endPage', 'end_page', 'End Page', 'object'),
+							setSectionIntoBody(
+								'additionalFields.endPage',
+								'end_page',
+								{
+									enabled: 'enabled',
+									title: 'title',
+									description: 'description',
+									showTitle: 'show_title',
+									showDescription: 'show_description',
+									showButton: 'show_button',
+									buttonText: 'button_text',
+									buttonUrl: 'button_url',
+									autoRedirect: 'auto_redirect',
+									redirectDelay: 'redirect_delay',
+								},
+								{ enabled: true },
+							),
 						],
 					},
 				},
-				description:
-					'End page configuration shown after the last question. Accepts `enabled`, `title`, `description`, `show_title`, `show_description`, `show_button`, `button_text`, `button_url`, `auto_redirect` and `redirect_delay`, and only those \u2014 and `enabled` is required on a create, not optional as it is on an update. A key outside that list refuses the whole call: the API answers `400` naming the key and the accepted set, and no part of the request is applied, not even the keys it recognised. So watch for `headline` (called `title` here) and `buttonText` (`button_text`: this API spells request fields in snake_case, and the refusal names the rename). Example: `{ "enabled": true, "title": "Thank you!", "show_button": true, "button_text": "Visit website", "button_url": "https://example.com" }`.',
+				description: 'End page shown after the final question. Only what you add here is changed.',
+				options: [
+					{
+						displayName: 'Auto-Redirect',
+						name: 'autoRedirect',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether to send respondents to the button link on their own, without them pressing it',
+					},
+					{
+						displayName: 'Button Text',
+						name: 'buttonText',
+						type: 'string',
+						default: '',
+						description: 'Label of the call-to-action button',
+					},
+					{
+						displayName: 'Button URL',
+						name: 'buttonUrl',
+						type: 'string',
+						default: '',
+						description: 'Where the button leads, and the redirect target when auto-redirect is on',
+					},
+					{
+						displayName: 'Description',
+						name: 'description',
+						type: 'string',
+						typeOptions: { rows: 3 },
+						default: '',
+						description: 'End page text. Leave out to keep the default wording.',
+					},
+					{
+						displayName: 'Enabled',
+						name: 'enabled',
+						type: 'boolean',
+						default: true,
+						description: 'Whether respondents see an end page after the final question',
+					},
+					{
+						displayName: 'Redirect Delay',
+						name: 'redirectDelay',
+						type: 'string',
+						default: '',
+						placeholder: '5s',
+						description: 'How long to wait before redirecting',
+					},
+					{
+						displayName: 'Show Button',
+						name: 'showButton',
+						type: 'boolean',
+						default: false,
+						description: 'Whether to show a call-to-action button on the end page',
+					},
+					{
+						displayName: 'Show Description',
+						name: 'showDescription',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to show the text. Turn off to hide it even when one is set.',
+					},
+					{
+						displayName: 'Show Title',
+						name: 'showTitle',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to show the title. Turn off to hide it even when one is set.',
+					},
+					{
+						displayName: 'Title',
+						name: 'title',
+						type: 'string',
+						default: '',
+						description: 'End page title. Leave out to keep the default thank-you title.',
+					},
+				],
 			},
 			{
 				displayName: 'Hide Branding',
@@ -554,9 +655,9 @@ export const surveyFields: INodeProperties[] = [
 			{
 				displayName: 'Master Locale',
 				name: 'masterLocale',
-				type: 'string',
+				type: 'options',
+				options: masterLocaleOptions,
 				default: '',
-				placeholder: 'e.g. de-DE',
 				routing: {
 					send: {
 						type: 'body',
@@ -657,22 +758,51 @@ export const surveyFields: INodeProperties[] = [
 			{
 				displayName: 'Welcome Page',
 				name: 'welcomePage',
-				type: 'json',
-				default: '',
+				type: 'collection',
+				placeholder: 'Add Field',
+				default: {},
 				routing: {
 					send: {
 						preSend: [
-							parseJsonIntoBody(
+							setSectionIntoBody(
 								'additionalFields.welcomePage',
 								'welcome_page',
-								'Welcome Page',
-								'object',
+								{
+									enabled: 'enabled',
+									title: 'title',
+									description: 'description',
+								},
+								{ enabled: true },
 							),
 						],
 					},
 				},
 				description:
-					'Welcome page configuration shown before the first question. Accepts `enabled` (boolean, whether the page is shown at all), `title` and `description`, and only those \u2014 and `enabled` is required on a create, not optional as it is on an update. A key outside that list refuses the whole call: the API answers `400` naming the key and the accepted set, and no part of the request is applied, not even the keys it recognised. So watch for `headline`, which is called `title` here. Example: `{ "enabled": true, "title": "Welcome!", "description": "This takes about 3 minutes." }`.',
+					'Welcome page shown before the first question. Only what you add here is changed.',
+				options: [
+					{
+						displayName: 'Description',
+						name: 'description',
+						type: 'string',
+						typeOptions: { rows: 3 },
+						default: '',
+						description: 'Text under the title — for example how long the survey takes',
+					},
+					{
+						displayName: 'Enabled',
+						name: 'enabled',
+						type: 'boolean',
+						default: true,
+						description: 'Whether respondents see a welcome page before the first question',
+					},
+					{
+						displayName: 'Title',
+						name: 'title',
+						type: 'string',
+						default: '',
+						description: 'Welcome page title',
+					},
+				],
 			},
 		],
 	},
@@ -687,12 +817,12 @@ export const surveyFields: INodeProperties[] = [
 		},
 		options: [
 			{
+				// Preserve saved mappings without offering an editable field.
 				displayName: 'Description',
 				name: 'description',
-				type: 'string',
+				type: 'hidden',
 				default: '',
 				routing: { send: { type: 'body', property: 'metadata.description' } },
-				description: 'Survey description shown in intro contexts',
 			},
 			{
 				displayName: 'Display Mode',
@@ -706,20 +836,109 @@ export const surveyFields: INodeProperties[] = [
 			{
 				displayName: 'End Page',
 				name: 'endPage',
-				type: 'json',
-				default: '',
+				type: 'collection',
+				placeholder: 'Add Field',
+				default: {},
 				routing: {
 					send: {
-						preSend: [parseJsonIntoBody('updateFields.endPage', 'end_page', 'End Page', 'object')],
+						preSend: [
+							setSectionIntoBody('updateFields.endPage', 'end_page', {
+								enabled: 'enabled',
+								title: 'title',
+								description: 'description',
+								showTitle: 'show_title',
+								showDescription: 'show_description',
+								showButton: 'show_button',
+								buttonText: 'button_text',
+								buttonUrl: 'button_url',
+								autoRedirect: 'auto_redirect',
+								redirectDelay: 'redirect_delay',
+							}),
+						],
 					},
 				},
-				description:
-					'End page configuration shown after the last question. Accepts `enabled`, `title`, `description`, `show_title`, `show_description`, `show_button`, `button_text`, `button_url`, `auto_redirect` and `redirect_delay`, and only those \u2014 a key outside that list refuses the whole call: the API answers `400` naming the key and the accepted set, and no part of the request is applied, not even the keys it recognised. So watch for `headline` (called `title` here) and `buttonText` (`button_text`: this API spells request fields in snake_case, and the refusal names the rename). Example: `{ "enabled": true, "title": "Thank you!", "show_button": true, "button_text": "Visit website", "button_url": "https://example.com" }`.',
+				description: 'End page shown after the final question. Only what you add here is changed.',
+				options: [
+					{
+						displayName: 'Auto-Redirect',
+						name: 'autoRedirect',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether to send respondents to the button link on their own, without them pressing it',
+					},
+					{
+						displayName: 'Button Text',
+						name: 'buttonText',
+						type: 'string',
+						default: '',
+						description: 'Label of the call-to-action button',
+					},
+					{
+						displayName: 'Button URL',
+						name: 'buttonUrl',
+						type: 'string',
+						default: '',
+						description: 'Where the button leads, and the redirect target when auto-redirect is on',
+					},
+					{
+						displayName: 'Description',
+						name: 'description',
+						type: 'string',
+						typeOptions: { rows: 3 },
+						default: '',
+						description: 'End page text. Leave out to keep the default wording.',
+					},
+					{
+						displayName: 'Enabled',
+						name: 'enabled',
+						type: 'boolean',
+						default: true,
+						description: 'Whether respondents see an end page after the final question',
+					},
+					{
+						displayName: 'Redirect Delay',
+						name: 'redirectDelay',
+						type: 'string',
+						default: '',
+						placeholder: '5s',
+						description: 'How long to wait before redirecting',
+					},
+					{
+						displayName: 'Show Button',
+						name: 'showButton',
+						type: 'boolean',
+						default: false,
+						description: 'Whether to show a call-to-action button on the end page',
+					},
+					{
+						displayName: 'Show Description',
+						name: 'showDescription',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to show the text. Turn off to hide it even when one is set.',
+					},
+					{
+						displayName: 'Show Title',
+						name: 'showTitle',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to show the title. Turn off to hide it even when one is set.',
+					},
+					{
+						displayName: 'Title',
+						name: 'title',
+						type: 'string',
+						default: '',
+						description: 'End page title. Leave out to keep the default thank-you title.',
+					},
+				],
 			},
 			{
 				displayName: 'Logic Rule Operations',
 				name: 'logicRuleOperations',
 				type: 'json',
+				displayOptions: { show: { '/editInput': ['json'] } },
 				default: '',
 				routing: {
 					send: {
@@ -750,6 +969,7 @@ export const surveyFields: INodeProperties[] = [
 				displayName: 'Option Operations',
 				name: 'optionOperations',
 				type: 'json',
+				displayOptions: { show: { '/editInput': ['json'] } },
 				default: '',
 				routing: {
 					send: {
@@ -778,6 +998,7 @@ export const surveyFields: INodeProperties[] = [
 				displayName: 'Question Operations',
 				name: 'questionOperations',
 				type: 'json',
+				displayOptions: { show: { '/editInput': ['json'] } },
 				default: '',
 				routing: {
 					send: {
@@ -815,15 +1036,80 @@ export const surveyFields: INodeProperties[] = [
 			{
 				displayName: 'Settings',
 				name: 'settings',
-				type: 'json',
-				default: '',
+				type: 'collection',
+				placeholder: 'Add Setting',
+				default: {},
 				routing: {
 					send: {
-						preSend: [parseJsonIntoBody('updateFields.settings', 'settings', 'Settings', 'object')],
+						preSend: [
+							setSectionIntoBody('updateFields.settings', 'settings', {
+								showProgress: 'show_progress',
+								showQuestionNumbers: 'show_question_numbers',
+								autoAdvance: 'auto_advance',
+								hideBranding: 'hide_branding',
+								masterLocale: 'master_locale',
+								multiLanguageEnabled: 'multi_language_enabled',
+								additionalLocales: 'additional_locales',
+							}),
+						],
 					},
 				},
-				description:
-					'Partial survey settings patch. Accepts `show_progress`, `show_question_numbers`, `auto_advance`, `hide_branding`, `master_locale`, `multi_language_enabled` and `additional_locales`, and only those \u2014 a key outside that list refuses the whole call, and a camelCase spelling is named in the refusal. `additional_locales` is where a locale has to be listed before Translations can write it. Example: `{ "show_progress": false, "additional_locales": ["en-US"] }`.',
+				description: 'Survey settings to change. Only what you add here is changed.',
+				options: [
+					{
+						displayName: 'Additional Locales',
+						name: 'additionalLocales',
+						type: 'multiOptions',
+						options: [...supportedLocaleOptions],
+						default: [],
+						description:
+							'Languages offered alongside the survey language. A locale has to be listed here before Translations can write it.',
+					},
+					{
+						displayName: 'Auto-Advance',
+						name: 'autoAdvance',
+						type: 'boolean',
+						default: true,
+						description:
+							'Whether to move on automatically once a question is answered. Turn off to make respondents press continue.',
+					},
+					{
+						displayName: 'Hide Branding',
+						name: 'hideBranding',
+						type: 'boolean',
+						default: false,
+						description: 'Whether to hide empirio.ai branding in the survey footer',
+					},
+					{
+						displayName: 'Master Locale',
+						name: 'masterLocale',
+						type: 'options',
+						options: [...supportedLocaleOptions],
+						default: 'en-US',
+						description: 'The language the survey itself is written in',
+					},
+					{
+						displayName: 'Multi-Language Enabled',
+						name: 'multiLanguageEnabled',
+						type: 'boolean',
+						default: false,
+						description: 'Whether respondents can pick the language they answer in',
+					},
+					{
+						displayName: 'Show Progress',
+						name: 'showProgress',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to show a progress indicator while the survey is filled in',
+					},
+					{
+						displayName: 'Show Question Numbers',
+						name: 'showQuestionNumbers',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to show numeric question labels (1, 2, 3…)',
+					},
+				],
 			},
 			{
 				displayName: 'Template',
@@ -846,6 +1132,7 @@ export const surveyFields: INodeProperties[] = [
 				displayName: 'Translations',
 				name: 'translations',
 				type: 'json',
+				displayOptions: { show: { '/editInput': ['json'] } },
 				default: '',
 				routing: {
 					send: {
@@ -860,34 +1147,59 @@ export const surveyFields: INodeProperties[] = [
 					},
 				},
 				description:
-					'Translation patches, in two sections: `metadata` for the survey\u2019s own copy and `questions` for the question content. The locale sits **inside** each section, not around it \u2014 `{ "questions": { "&lt;locale&gt;": { "&lt;question_id&gt;": \u2026 } } }`, not `{ "&lt;locale&gt;": \u2026 }`, which is a different shape and is refused with `400` rather than written. A metadata locale takes `title`, `description`, `welcomePage`, `endPage` and `status`; a question takes `question`, `subtitle`, `options` (keyed by `option_id`), `scale_labels` (scale questions only \u2014 the key on any other type refuses the call), `matrix_rows`, `matrix_columns`, `content`, `privacy_checkbox_label` and `status`. `status` is the freshness marker \u2014 `pending`, `ai_generated`, `reviewed` or `outdated`; left out, text this request actually changes is marked `reviewed`, so send `ai_generated` explicitly for model output. The locale must already be listed in the survey\u2019s `settings.additional_locales`. Example: `{ "metadata": { "en-US": { "title": "Customer survey" } }, "questions": { "en-US": { "q_text": { "question": "What is your company called?" } } } }`.',
+					'Translation patches, in two sections: `metadata` for the survey\u2019s own copy and `questions` for the question content. The locale sits **inside** each section, not around it \u2014 `{ "questions": { "&lt;locale&gt;": { "&lt;question_id&gt;": \u2026 } } }`, not `{ "&lt;locale&gt;": \u2026 }`, which is a different shape and is refused with `400` rather than written. A metadata locale takes `title`, `welcomePage`, `endPage` and `status`; a question takes `question`, `subtitle`, `options` (keyed by `option_id`), `scale_labels` (scale questions only \u2014 the key on any other type refuses the call), `matrix_rows`, `matrix_columns`, `content`, `privacy_checkbox_label` and `status`. `status` is the freshness marker \u2014 `pending`, `ai_generated`, `reviewed` or `outdated`; left out, text this request actually changes is marked `reviewed`, so send `ai_generated` explicitly for model output. The locale must already be listed in the survey\u2019s `settings.additional_locales`. Example: `{ "metadata": { "en-US": { "title": "Customer survey" } }, "questions": { "en-US": { "q_text": { "question": "What is your company called?" } } } }`.',
 			},
 			{
 				displayName: 'Welcome Page',
 				name: 'welcomePage',
-				type: 'json',
-				default: '',
+				type: 'collection',
+				placeholder: 'Add Field',
+				default: {},
 				routing: {
 					send: {
 						preSend: [
-							parseJsonIntoBody(
-								'updateFields.welcomePage',
-								'welcome_page',
-								'Welcome Page',
-								'object',
-							),
+							setSectionIntoBody('updateFields.welcomePage', 'welcome_page', {
+								enabled: 'enabled',
+								title: 'title',
+								description: 'description',
+							}),
 						],
 					},
 				},
 				description:
-					'Welcome page configuration shown before the first question. Accepts `enabled` (boolean, whether the page is shown at all), `title` and `description`, and only those \u2014 a key outside that list refuses the whole call: the API answers `400` naming the key and the accepted set, and no part of the request is applied, not even the keys it recognised. So watch for `headline`, which is called `title` here. Example: `{ "enabled": true, "title": "Welcome!", "description": "This takes about 3 minutes." }`.',
+					'Welcome page shown before the first question. Only what you add here is changed.',
+				options: [
+					{
+						displayName: 'Description',
+						name: 'description',
+						type: 'string',
+						typeOptions: { rows: 3 },
+						default: '',
+						description: 'Text under the title — for example how long the survey takes',
+					},
+					{
+						displayName: 'Enabled',
+						name: 'enabled',
+						type: 'boolean',
+						default: true,
+						description: 'Whether respondents see a welcome page before the first question',
+					},
+					{
+						displayName: 'Title',
+						name: 'title',
+						type: 'string',
+						default: '',
+						description: 'Welcome page title',
+					},
+				],
 			},
 		],
 	},
 	{
 		displayName: 'Idempotency Key',
 		name: 'idempotencyKey',
-		type: 'string',
+		// Retain saved values without exposing a technical input in the editor.
+		type: 'hidden',
 		default: '',
 		displayOptions: {
 			show: {
@@ -903,8 +1215,5 @@ export const surveyFields: INodeProperties[] = [
 				],
 			},
 		},
-		placeholder: 'e.g. order-4711-survey-v2',
-		description:
-			'Key that deduplicates repeated writes for 24 hours. The key is tied to the data sent with it, so reusing one after changing any field fails instead of writing. Leave empty to have the node derive one from the execution, which makes every attempt of a retried write count once while a re-run counts again. See the <a href="https://docs.n8n.io/code/expressions/">expression docs</a> to derive one from the input item.',
 	},
 ];

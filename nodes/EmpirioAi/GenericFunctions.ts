@@ -380,6 +380,11 @@ export function parseJsonIntoBody(
 		this: IExecuteSingleFunctions,
 		requestOptions: IHttpRequestOptions,
 	): Promise<IHttpRequestOptions> {
+		if (
+			parameterName.startsWith('updateFields.') &&
+			this.getNodeParameter('editInput', 'json') === 'builder'
+		)
+			return requestOptions;
 		const raw = this.getNodeParameter(parameterName, '') as unknown;
 
 		const resolvedToNothing = (): NodeOperationError =>
@@ -849,7 +854,32 @@ export const requireSurveyId: PreSendAction = async function (
 	const value =
 		typeof raw === 'object' && raw !== null && 'value' in raw ? (raw as IDataObject).value : raw;
 
-	if (String(value ?? '').trim().length > 0) return requestOptions;
+	const surveyId = String(value ?? '').trim();
+	// `url` mode is *meant* to hold a full survey link: its `extractValue` regex
+	// reduces it to the UUID before the request is built, so the separators in
+	// it never reach the path. Only the modes that carry the ID itself are
+	// checked below.
+	const mode =
+		typeof raw === 'object' && raw !== null && 'mode' in raw
+			? String((raw as IDataObject).mode ?? '')
+			: '';
+
+	// A separator turns one parameter into two path segments, and the platform
+	// cannot undo that: its proxy percent-decodes the path before any server
+	// code runs, so `/surveys/<id>/responses` built from an ID of
+	// "<id>/responses" is answered by the responses operation instead of the one
+	// this node names. The node is the last place where the author's value and
+	// the URL's structure are still separable. `%2F` is refused with it, for the
+	// value that arrives already encoded.
+	if (mode !== 'url' && (surveyId.includes('/') || /%2f/i.test(surveyId))) {
+		throw new NodeOperationError(this.getNode(), 'Survey ID contains a path separator', {
+			message: 'A survey ID is a single path segment',
+			description:
+				'The "Survey" field resolved to a value containing "/" or "%2F". The platform would read it as extra path segments and answer with a different operation than this node performs. Check the expression filling the field \u2014 a full URL belongs in the "By URL" mode, not the ID.',
+		});
+	}
+
+	if (surveyId.length > 0) return requestOptions;
 
 	throw new NodeOperationError(this.getNode(), 'Survey is missing', {
 		message: 'This operation needs a survey to act on',
@@ -1145,17 +1175,505 @@ function questionsFromJson(this: IExecuteSingleFunctions): unknown {
  * Both branches live in one preSend rather than one per field, so the outcome
  * never depends on which of two hidden properties n8n happens to route.
  *
- * Older workflows are not handled here but by the node's `@version` gate: n8n
- * strips undisplayed parameters before execution, so a runtime fallback could
- * never see the JSON a version-1 node stored. Version 1 defaults the selector
- * to JSON instead, which keeps those nodes on the path they were built for.
- *
  * Neither input may end up sending nothing. `POST /surveys` accepts a create
  * without a `questions` key and answers 200, so a JSON field whose expression
  * resolved to `undefined` used to produce a real, empty survey behind a green
  * node — while the builder branch refused the same thing outright. Both
  * branches now hold the node's own position: a survey needs a question.
  */
+/**
+ * The parameter names one question form carries, as the Update builder's
+ * Questions rows hand them over.
+ *
+ * Listed rather than derived from `questionEntryFields`, because those are UI
+ * objects and two of them are called `max` — the star-rating one and the scale
+ * one, split apart because their ceilings differ. A name read twice is
+ * harmless; a name silently dropped is not.
+ */
+const QUESTION_ENTRY_PARAMETERS = [
+	'type',
+	'question',
+	'required',
+	'subtitle',
+	'answerOptions',
+	'matrixRows',
+	'matrixColumns',
+	'max',
+	'scaleLabelMin',
+	'scaleLabelMax',
+	'content',
+	'privacyCheckboxLabel',
+	'allowOther',
+	'randomizeOptions',
+	'randomizeRows',
+	'minSelections',
+	'maxSelections',
+] as const;
+
+/**
+ * Gather the question form when its fields are read as top-level parameters —
+ * which is how `rowContext` in `UpdateBuilder.ts` presents one Update-builder
+ * row. `survey:create`'s builder reads the same fields inside a
+ * `fixedCollection` row instead. Both hand the result to `questionEntryToApi`,
+ * so a question means the same thing either way and only one place has to
+ * change when a type gains a field.
+ *
+ * Every read carries a fallback, and that is the whole subtlety of this
+ * function. n8n does not hand a `preSend` the parameters as stored: `Workflow`'s
+ * constructor rewrites them through `NodeHelpers.getNodeParameters` with
+ * `returnNoneDisplayed: false`, which **deletes** every parameter the current
+ * form does not display. A `single-choice` question therefore has no
+ * `matrixRows` at all — not a `matrixRows` holding its default — and
+ * `getNodeParameter` throws `Could not get parameter` for a name that is gone
+ * unless something is passed. Without the fallback every run of this operation
+ * failed, whatever the type.
+ *
+ * `null` rather than `undefined` because the two are not alike here: an
+ * `undefined` fallback is indistinguishable from passing none. A key left off
+ * the entry is what a builder row produces for a field its type does not show,
+ * so absent stays absent, and `ALLOWED_FIELDS_BY_TYPE` inside
+ * `questionEntryToApi` drops anything the type has no use for regardless.
+ */
+function questionEntryFromParameters(this: IExecuteSingleFunctions): IDataObject {
+	const entry: IDataObject = {};
+	for (const name of QUESTION_ENTRY_PARAMETERS) {
+		const value = this.getNodeParameter(name, null);
+		if (value !== null) entry[name] = value as IDataObject[string];
+	}
+	return entry;
+}
+
+/**
+ * Read the insert position of a question added through the Update builder.
+ *
+ * "At the Beginning" becomes `index 0` rather than a position type of its own:
+ * the API has no `start`, and asking an author for a zero-based index to say
+ * "first" is the sort of thing these forms exist to remove.
+ */
+function insertPositionFromParameters(this: IExecuteSingleFunctions): IDataObject {
+	const choice = String(this.getNodeParameter('position', 'end') ?? 'end');
+
+	if (choice === 'start') return { type: 'index', value: 0 };
+	if (choice !== 'before' && choice !== 'after') return { type: 'end' };
+
+	const questionId = String(this.getNodeParameter('positionQuestionId', '') ?? '').trim();
+	if (questionId.length === 0) {
+		throw new NodeOperationError(this.getNode(), 'No reference question', {
+			message: `Choose the question to place the new one ${choice}`,
+		});
+	}
+
+	return { type: choice, question_id: questionId };
+}
+
+/** Put one `question_operations` entry on the body. */
+function withQuestionOperation(
+	requestOptions: IHttpRequestOptions,
+	operation: IDataObject,
+): IHttpRequestOptions {
+	requestOptions.body = {
+		...((requestOptions.body as IDataObject) ?? {}),
+		mode: 'manual',
+		question_operations: [operation],
+	};
+	return requestOptions;
+}
+
+export const buildQuestionAddIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	return withQuestionOperation(requestOptions, {
+		op: 'add',
+		position: insertPositionFromParameters.call(this),
+		question: questionEntryToApi.call(this, questionEntryFromParameters.call(this), 0),
+	});
+};
+
+export const buildQuestionDeleteIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	return withQuestionOperation(requestOptions, {
+		op: 'delete',
+		question_id: requireId.call(this, 'questionId', 'a question'),
+	});
+};
+
+/**
+ * Build the `update` operation from the fields the author added.
+ *
+ * A collection reports only what was added, which is the distinction this
+ * operation rests on: a field left out keeps its stored value. The one thing a
+ * collection cannot say is "remove the subtitle" — an added-but-empty string is
+ * indistinguishable from an author who cleared the box by accident — so that
+ * gets a toggle of its own, the same shape the run-window fields use.
+ *
+ * Scoped to wording, subtitle and the answer requirement. Changing a question's
+ * *type* or replacing its answer list invalidates answers already given, so
+ * those stay on `survey:update`'s Question Operations, where the shape of what
+ * is happening is visible.
+ */
+export const buildQuestionUpdateIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const fields = (this.getNodeParameter('updateFields', {}) ?? {}) as IDataObject;
+	const changes: IDataObject = {};
+
+	const question = String(fields.question ?? '').trim();
+	if (question.length > 0) changes.question = question;
+
+	if (fields.clearSubtitle === true) {
+		changes.subtitle = '';
+		// `show_subtitle: false` travels with it, and without that the toggle is a
+		// lie on the two multi-select types. Those carry a subtitle the platform
+		// materialises rather than one the author wrote — the "several answers
+		// possible" hint — and an empty subtitle reads to the platform as no
+		// subtitle, so it puts the hint back and switches it on. Measured live:
+		// clearing alone left `subtitle: "Mehrfach-Auswahl möglich",
+		// show_subtitle: true`. The flag is what stops respondents seeing one.
+		changes.show_subtitle = false;
+	} else {
+		const subtitle = String(fields.subtitle ?? '').trim();
+		if (subtitle.length > 0) {
+			changes.subtitle = subtitle;
+			// Stored but never rendered without the flag — the same pairing
+			// `questionEntryToApi` makes when a builder row carries a subtitle.
+			changes.show_subtitle = true;
+		}
+	}
+
+	if (typeof fields.required === 'boolean') changes.required = fields.required;
+	if (typeof fields.content === 'string' && fields.content.trim())
+		changes.content = fields.content.trim();
+	if (fields.max !== undefined) {
+		if (typeof fields.max !== 'number' || !Number.isInteger(fields.max) || fields.max < 1)
+			throw new NodeOperationError(this.getNode(), 'Scale Maximum must be a positive integer');
+		changes.max = fields.max;
+	}
+
+	if (Object.keys(changes).length === 0) {
+		throw new NodeOperationError(this.getNode(), 'Nothing to change', {
+			message: 'Add at least one field to change under Update Fields',
+		});
+	}
+
+	return withQuestionOperation(requestOptions, {
+		op: 'update',
+		question_id: requireId.call(this, 'questionId', 'a question'),
+		changes,
+	});
+};
+
+/** Put one `option_operations` entry on the body, naming the list only when it is not the default. */
+function withOptionOperation(
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+	operation: IDataObject,
+): IHttpRequestOptions {
+	const field = String(this.getNodeParameter('optionField', 'options') ?? 'options');
+	// Left off when it is the default, so the request says only what the author
+	// chose — and a workflow saved before this field existed is unchanged.
+	if (field.length > 0 && field !== 'options') operation.field = field;
+
+	requestOptions.body = {
+		...((requestOptions.body as IDataObject) ?? {}),
+		mode: 'manual',
+		option_operations: [operation],
+	};
+	return requestOptions;
+}
+
+/** Read a required identifier, refusing an empty one in the form's own words. */
+function requireId(this: IExecuteSingleFunctions, name: string, subject: string): string {
+	const value = String(this.getNodeParameter(name, '') ?? '').trim();
+	if (value.length === 0) {
+		throw new NodeOperationError(this.getNode(), `No ${subject} chosen`, {
+			message: `Choose ${subject}, or check the expression this field takes its value from — it produced nothing`,
+		});
+	}
+	return value;
+}
+
+/**
+ * Rename an option, keeping its identity.
+ *
+ * Which is the whole reason to rename rather than delete and re-add: responses
+ * that named this option, logic rules that test for it and translations of it
+ * all stay attached. What does *not* follow is the translated label — those are
+ * keyed by option id, so every other language keeps the old wording until it is
+ * translated again, and the field description says so.
+ */
+export const buildOptionRenameIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const operation: IDataObject = {
+		op: 'rename',
+		question_id: requireId.call(this, 'questionId', 'a question'),
+		option_id: requireId.call(this, 'optionId', 'an answer option'),
+		label: requireId.call(this, 'label', 'the new wording'),
+	};
+
+	const imageUrl = String(this.getNodeParameter('imageUrl', '') ?? '').trim();
+	if (imageUrl.length > 0) operation.image_url = imageUrl;
+
+	return withOptionOperation.call(this, requestOptions, operation);
+};
+
+export const buildOptionDeleteIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	return withOptionOperation.call(this, requestOptions, {
+		op: 'delete',
+		question_id: requireId.call(this, 'questionId', 'a question'),
+		option_id: requireId.call(this, 'optionId', 'an answer option'),
+	});
+};
+
+const ACTIONS_NEEDING_TARGET = new Set(['skip-to', 'show-question', 'hide-question']);
+const EQUALITY_CONDITIONS = new Set(['equals', 'not-equals']);
+
+const asStringList = (value: unknown): string[] =>
+	(Array.isArray(value) ? value : [value])
+		.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+		.map((entry) => entry.trim());
+
+/**
+ * Build one branching rule.
+ *
+ * Four of a rule's five fields are closed lists. Only the compared *value* is
+ * open, and what it may hold depends on the watched question — an option id for
+ * a choice question, `true`/`false` for a yes-no, a score for a rating.
+ *
+ * So the value branches on the **comparison** rather than on the question type,
+ * and that is a parity decision rather than a convenience: the comparison is a
+ * parameter of this operation, which `displayOptions` can branch on, where the
+ * question's type is not — it lives inside the survey. Branching on the type
+ * would have produced a form that works in Zapier and nowhere else.
+ */
+export const buildLogicRuleAddIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const questionId = requireId.call(this, 'questionId', 'a question to watch');
+	const condition = String(this.getNodeParameter('condition', 'equals') ?? 'equals');
+	// `ruleAction`, not `action`: n8n's linter reads a parameter named `action`
+	// as an operation list and demands an `action:` label on every entry of it.
+	// The request key stays `action`; only the parameter is renamed.
+	const action = String(this.getNodeParameter('ruleAction', 'show-question') ?? 'show-question');
+
+	const values = EQUALITY_CONDITIONS.has(condition)
+		? [
+				...asStringList(this.getNodeParameter('optionValues', [])),
+				...asStringList(this.getNodeParameter('value', '')),
+			]
+		: asStringList(this.getNodeParameter('value', ''));
+
+	if (values.length === 0) {
+		throw new NodeOperationError(this.getNode(), 'No value to compare against', {
+			message: EQUALITY_CONDITIONS.has(condition)
+				? 'Choose at least one answer, or type one in Other Value'
+				: 'Fill in the value to compare against',
+			description: EQUALITY_CONDITIONS.has(condition)
+				? 'A yes-no question compares against true or false, and a rating or scale against the number itself — those have no answer list to choose from.'
+				: undefined,
+		});
+	}
+
+	const rule: IDataObject = { question_id: questionId, condition, values, action };
+
+	if (ACTIONS_NEEDING_TARGET.has(action)) {
+		const target = requireId.call(this, 'targetQuestionId', 'the question this rule acts on');
+		if (target === questionId) {
+			throw new NodeOperationError(this.getNode(), 'Rule points at itself', {
+				message: 'A rule cannot act on the question it watches',
+			});
+		}
+		rule.target_question_id = target;
+	}
+
+	requestOptions.body = {
+		...((requestOptions.body as IDataObject) ?? {}),
+		mode: 'manual',
+		logic_rule_operations: [{ op: 'add', rule }],
+	};
+	return requestOptions;
+};
+
+export const buildLogicRuleDeleteIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	requestOptions.body = {
+		...((requestOptions.body as IDataObject) ?? {}),
+		mode: 'manual',
+		logic_rule_operations: [
+			{ op: 'delete', rule_id: requireId.call(this, 'ruleId', 'a logic rule') },
+		],
+	};
+	return requestOptions;
+};
+
+/** Collect the filled-in text fields of a translation, keeping their API spelling. */
+function translationText(
+	this: IExecuteSingleFunctions,
+	collection: string,
+	fields: Array<[string, string]>,
+): IDataObject {
+	const collected = (this.getNodeParameter(collection, {}) ?? {}) as IDataObject;
+	const patch: IDataObject = {};
+
+	for (const [name, apiKey] of fields) {
+		const value = collected[name];
+		if (typeof value === 'string' && value.trim().length > 0) patch[apiKey] = value.trim();
+	}
+
+	return patch;
+}
+
+/**
+ * Write the survey's own copy for one language.
+ *
+ * `status` travels with every write and is asked for rather than defaulted.
+ * Omitted, the platform records the text as **reviewed**, on the reasonable
+ * assumption that whoever typed it read it — and the likeliest workflow here is
+ * a translation service feeding empirio.ai, for which that is wrong every run.
+ */
+export const buildSurveyTranslationIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const locale = requireId.call(this, 'locale', 'a language');
+
+	const patch = translationText.call(this, 'text', [
+		['title', 'title'],
+		['description', 'description'],
+	]);
+
+	const welcomePage = translationText.call(this, 'text', [
+		['welcomeTitle', 'title'],
+		['welcomeDescription', 'description'],
+	]);
+	if (Object.keys(welcomePage).length > 0) patch.welcomePage = welcomePage;
+
+	const endPage = translationText.call(this, 'text', [
+		['endTitle', 'title'],
+		['endDescription', 'description'],
+		['endButtonText', 'buttonText'],
+	]);
+	if (Object.keys(endPage).length > 0) patch.endPage = endPage;
+
+	if (Object.keys(patch).length === 0) {
+		throw new NodeOperationError(this.getNode(), 'Nothing to translate', {
+			message: 'Add at least one piece of text to translate',
+		});
+	}
+
+	patch.status = String(this.getNodeParameter('status', 'ai_generated') ?? 'ai_generated');
+
+	requestOptions.body = {
+		...((requestOptions.body as IDataObject) ?? {}),
+		mode: 'manual',
+		translations: { metadata: { [locale]: patch } },
+	};
+	return requestOptions;
+};
+
+/**
+ * Write one question's copy for one language, answer labels included.
+ *
+ * The labels are a repeatable (option, translation) row rather than two
+ * parallel lists, because the API keys them by option id — parallel lists pair
+ * by position, and the first reorder gives the wrong option the wrong wording,
+ * silently.
+ */
+export const buildQuestionTranslationIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const locale = requireId.call(this, 'locale', 'a language');
+	const questionId = requireId.call(this, 'questionId', 'a question');
+
+	const patch = translationText.call(this, 'text', [
+		['question', 'question'],
+		['subtitle', 'subtitle'],
+		['content', 'content'],
+	]);
+
+	const raw = (this.getNodeParameter('optionLabels', {}) ?? {}) as IDataObject;
+	const rows = Array.isArray(raw.label) ? (raw.label as IDataObject[]) : [];
+	const options: IDataObject = Object.create(null);
+
+	rows.forEach((row, index) => {
+		const optionId = String(row.optionId ?? '').trim();
+		const label = String(row.label ?? '').trim();
+
+		// Either half alone is meaningless: an id with no wording writes an empty
+		// label over a good one, and wording with no id has nothing to attach to.
+		if (optionId.length === 0 && label.length === 0) return;
+		if (optionId.length === 0 || label.length === 0) {
+			throw new NodeOperationError(this.getNode(), 'Incomplete answer translation', {
+				message: `Answer ${index + 1} needs both the option and its translation`,
+			});
+		}
+		if (Object.prototype.hasOwnProperty.call(options, optionId) && options[optionId] !== label) {
+			throw new NodeOperationError(
+				this.getNode(),
+				'Conflicting translations for the same answer option',
+			);
+		}
+		options[optionId] = label;
+	});
+
+	if (Object.keys(options).length > 0) patch.options = options;
+
+	if (Object.keys(patch).length === 0) {
+		throw new NodeOperationError(this.getNode(), 'Nothing to translate', {
+			message: 'Add the question text, a subtitle, or at least one answer',
+		});
+	}
+
+	patch.status = String(this.getNodeParameter('status', 'ai_generated') ?? 'ai_generated');
+
+	requestOptions.body = {
+		...((requestOptions.body as IDataObject) ?? {}),
+		mode: 'manual',
+		translations: { questions: { [locale]: { [questionId]: patch } } },
+	};
+	return requestOptions;
+};
+
+export const buildOptionAddIntoBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const label = String(this.getNodeParameter('label', '') ?? '').trim();
+	if (label.length === 0) {
+		throw new NodeOperationError(this.getNode(), 'No answer option', {
+			message: 'Fill in the answer option to add',
+		});
+	}
+
+	const operation: IDataObject = {
+		op: 'add',
+		question_id: requireId.call(this, 'questionId', 'a question'),
+		label,
+	};
+
+	const imageUrl = String(this.getNodeParameter('imageUrl', '') ?? '').trim();
+	if (imageUrl.length > 0) operation.image_url = imageUrl;
+
+	// Through the shared helper, so the *Which List* selector reaches the request
+	// here as it does on rename and delete. It did not, and the form offered the
+	// choice for every option change — an author picking Matrix Rows on an add had
+	// their option written to `options` instead, silently on a choice question
+	// and refused by name on a matrix one.
+	return withOptionOperation.call(this, requestOptions, operation);
+};
+
 export const buildQuestionsIntoBody: PreSendAction = async function (
 	this: IExecuteSingleFunctions,
 	requestOptions: IHttpRequestOptions,
@@ -1236,6 +1754,69 @@ export const requireTitleInManualMode: PreSendAction = async function (
  * produces an ISO string with an offset, which is the shape the API takes, and
  * a value that is not one is refused there by name rather than guessed at here.
  */
+/**
+ * Copy a nested collection's fields into one section of the request body.
+ *
+ * The sections whose keys are a fixed list — `settings`, `welcome_page`,
+ * `end_page` — used to be JSON fields, which asked the user to know both the
+ * key names and their snake_case spelling. As collections they are click-together
+ * instead, and this puts what was added back where the API expects it.
+ *
+ * A `preSend` rather than a dotted `send.property` on each field, for two
+ * reasons. A dotted property materialises its section even when every field
+ * inside resolves to nothing, and an empty `settings: {}` is a change that asks
+ * for nothing — which the API refuses, naming a key the user never typed. And a
+ * collection reports only the fields actually added, which is the distinction
+ * the whole design rests on: a setting left out keeps its stored value, where
+ * `false` turns it off.
+ *
+ * `keys` maps the n8n parameter name to the API's, so the node can keep
+ * camelCase (its linter requires it) while the request stays snake_case.
+ *
+ * `required` names keys the section cannot go without, filled with the given
+ * value when the author did not add them. It exists for one case, and the case
+ * is real: `welcome_page.enabled` and `end_page.enabled` are **not** optional
+ * on `survey_create` — only the edit schema is `.partial()` — so a create that
+ * sets nothing but a page title is refused with `end_page.enabled: expected
+ * boolean, received undefined`. An n8n collection has no way to mark one of its
+ * options required, which is how Make states the same rule, so the value is
+ * supplied here instead. `true` is the only defensible fill: an author who
+ * writes a welcome page on a new survey means it to be shown.
+ */
+export function setSectionIntoBody(
+	path: string,
+	section: string,
+	keys: Record<string, string>,
+	required: IDataObject = {},
+): PreSendAction {
+	return async function (
+		this: IExecuteSingleFunctions,
+		requestOptions: IHttpRequestOptions,
+	): Promise<IHttpRequestOptions> {
+		const collected = (this.getNodeParameter(path, {}) ?? {}) as IDataObject;
+
+		const patch: IDataObject = {};
+		for (const [parameter, apiKey] of Object.entries(keys)) {
+			const value = collected[parameter];
+			if (value === undefined) continue;
+			// A string field the user added but left blank says nothing. Booleans
+			// and arrays are kept exactly as given — `false` and `[]` are answers.
+			if (typeof value === 'string' && value.trim().length === 0) continue;
+			patch[apiKey] = typeof value === 'string' ? value.trim() : value;
+		}
+
+		if (Object.keys(patch).length === 0) return requestOptions;
+
+		const body = (requestOptions.body as IDataObject) ?? {};
+		requestOptions.body = {
+			...body,
+			[section]: { ...((body[section] as IDataObject) ?? {}), ...required, ...patch },
+		};
+
+		return requestOptions;
+	};
+}
+
 export function setScheduleIntoBody(collection: string): PreSendAction {
 	return async function (
 		this: IExecuteSingleFunctions,

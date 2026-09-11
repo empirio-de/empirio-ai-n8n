@@ -7,7 +7,7 @@ The package contains two nodes:
 
 | Node                   | Type    | What it does                                                                                                                                                              |
 | ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **empirio.ai**         | Action  | Create, update, publish, duplicate and delete surveys; read full draft/published definitions, responses, aggregates, non-matrix cross-tabulations, statistics and exports |
+| **empirio.ai**         | Action  | Create, update, publish, duplicate and delete surveys; add, move, change and remove questions, answer options, logic rules and translations; read full draft/published definitions, responses, aggregates, non-matrix cross-tabulations, statistics and exports |
 | **empirio.ai Trigger** | Trigger | Runs the workflow whenever a response is submitted, delivered over a signed webhook                                                                                       |
 
 [Installation](#installation) · [Credentials](#credentials) · [empirio.ai node](#empirioai-node) ·
@@ -37,14 +37,16 @@ Restart n8n afterwards.
 
 ## Requirements
 
-- An empirio.ai account on the **Pro** or **Enterprise** plan. The platform API and webhooks are
-  gated to those plans. The credential test is the one call allowed on every plan, so a
-  credential on a lower plan still validates — the operations then fail with `plan_required`.
+- An empirio.ai account on any plan, including Free. The platform API and webhooks are not
+  gated on a plan. Some individual survey features still are, refusing with
+  `plan_features_exceeded` and naming the plan each one needs, and the two export
+  operations need a paid plan of their own (responses from Lite, charts from Plus),
+  refusing with `plan_feature_required`.
 - n8n 2.x. Development and the test suite run against 2.35.7.
 
 ## Credentials
 
-Both nodes offer the same two authentication methods through an **Authentication** selector. Pick
+Both nodes offer API key, automatic OAuth2 and own-client OAuth2 credentials. Pick
 whichever suits the deployment — an API key is the fastest to set up, OAuth2 avoids storing a
 long-lived key.
 
@@ -54,10 +56,17 @@ long-lived key.
 2. Under **REST API**, create a key. The key is shown once — copy it right away.
 3. In n8n, create an **empirio.ai API** credential and paste the key into **API Key**.
 
-### empirio.ai OAuth2 API
+### OAuth2 (Automatic)
 
-empirio.ai supports confidential OAuth clients, and every n8n instance registers its own. This is why
-the flow works even though the redirect URL depends on your n8n host.
+For **OAuth2 (Automatic)**, create an **empirio.ai OAuth2** credential and click **Connect my account**.
+n8n registers a public client through Dynamic Client Registration and uses PKCE S256.
+Approve surveys, responses and webhooks together. This connection serves both nodes and refreshes
+access tokens automatically. It works on n8n versions with OAuth2 Dynamic Client Registration,
+including Cloud and self-hosted instances. Client ID and secret entry is unnecessary.
+
+### OAuth2 (Own Client)
+
+For **OAuth2 (Own Client)**, register a confidential client with the redirect URL of your n8n host.
 
 1. In n8n, create an **empirio.ai OAuth2 API** credential. n8n shows an **OAuth Redirect URL** at the
    top of the credential — copy it. It looks like
@@ -81,11 +90,11 @@ insufficient scope, reconnect the credential and approve the scopes shown above.
 
 ### Testing a credential
 
-Both credential types have a built-in test that calls `GET /me`. Click **Save** and n8n reports
+All credential types have a built-in test that calls `GET /me`. Click **Save** and n8n reports
 whether the connection works. It reports nothing else — n8n shows the outcome of a credential test
 as a pass/fail message and does not surface the response body, so the plan and the granted scopes
-that `/me` returns are not displayed. `/me` is exempt from the plan gate, so a credential on a plan
-below Pro passes the test and then fails the first real operation with `plan_required`.
+that `/me` returns are not displayed. A passing test therefore confirms the credential and the host,
+not the scopes — a grant missing `webhooks` still passes here and fails when the trigger registers.
 
 Neither credential has a host or environment field: `baseUrl` is a hidden, constant property fixed
 at `https://platform.empirio.ai/rest/v1`.
@@ -110,6 +119,33 @@ addressed by survey URL or ID.
 | Unpublish    | Take a survey offline and move it back to draft                                                                                                                                                                               |
 | Update       | Apply changes to the working draft without publishing                                                                                                                                                                         |
 
+`Survey → Update` offers **Input → Builder / JSON** in Manual mode. Builder is the default. It has
+four repeatable groups: Questions (add, update, delete, reorder), Answer Options
+(add, rename, delete, reorder), Logic Rules (add, update, delete), and Translations (survey text,
+question text, answer labels). Each row shows the fields for its selected change. Adding questions
+reuses Create's type-specific fields. Multiple groups and general settings become one PATCH.
+
+Question and answer reordering takes the complete ordered list of current IDs. Option changes and
+label translations support answer options, matrix rows and matrix columns. Dropdowns read the
+working draft and resolve the question and list from the current row. Translation rows can cover
+multiple questions and languages; conflicting values for the same translation are rejected.
+
+An update writes only the fields explicitly added to its collection. `false` is a value, and
+**Remove Subtitle** explicitly clears and hides the subtitle. JSON mode accepts the four API sections
+for advanced edits. Hidden fields from the other input mode are ignored, so a workflow that sends its
+changes as JSON has to set **Input** to _JSON_.
+
+### Answer options
+
+Read answer options through **Survey → Get**, inside each question in `draft.questions`.
+**Survey → Update** adds, renames, removes and reorders them. Rename preserves option IDs and
+attached responses, rules and translations. The node has only the Survey and Response resources;
+dropdowns inside the Update builder resolve option IDs from the selected question.
+
+The language dropdown lists the survey's additional languages. Translate the survey text, questions
+and answer labels to provide a complete language. Inspect `warnings`: text for an unconfigured
+language is ignored by the API. The result retains `applied_changes` and `warnings`.
+
 `Get` returns the REST payload unchanged. `draft` is the complete working definition and
 `published` is the latest published definition or `null` before the first publish. Analytics
 question dropdowns read `published.questions`, so draft-only questions are never offered for
@@ -119,11 +155,10 @@ target-locale translation. `Get Stats` remains on the Survey resource because it
 whole even though its REST endpoint sits under `/responses/`.
 
 `Create` and `Update` both accept an `AI` mode, where empirio.ai generates the change from a prompt,
-and a `Manual` mode, where the node sends exactly what you give it. Manual mode takes the deeply
-structured sections — questions, question operations, option operations, logic rule operations,
-settings and translations — as JSON, so they can be built with expressions from earlier nodes.
-On `Update` the logic field is **Logic Rule Operations**: it takes `add` / `update` / `delete`
-entries, not the rule list `Get` reports, and the old `logic_rules` spelling is refused by name.
+and a `Manual` mode with Builder and JSON inputs. JSON accepts question definitions on Create and
+question, option, logic-rule operations and translations on Update. General settings remain field
+collections in both input modes. Logic Rule Operations accepts `add`, `update` and `delete` entries;
+the `logic_rules` list returned by Get is the stored state, not an edit script.
 
 All twenty-one question types are available, the two image ones included. An option of an
 **Image Single Choice** or **Image Multiple Choice** question carries an **Image URL**: give an
@@ -225,8 +260,7 @@ submitted between your `Get Many` and your delete shifts every rank by one and `
 then removes the arrival you never saw. Two deletes in one workflow both saying "row 1" remove two
 different responses for the same reason.
 
-A rank is also a rank _inside a filtered set_, which is the half that gets data destroyed. `Get
-Many` narrows its list with **Date From**, **Date To** and **Include Incomplete Participations**,
+A rank is also a rank _inside a filtered set_, which is the half that gets data destroyed. `Get Many` narrows its list with **Date From**, **Date To** and **Include Incomplete Participations**,
 and `row_no` counts within whatever those leave — so "row 1" of a filtered list and "row 1" of the
 survey can be two different participations. **Selected Rows** therefore offers the same three under
 **Filters**, and they have to be set to the same values the `Get Many` that produced the numbers
@@ -316,6 +350,8 @@ missing or wrong signature is answered with **HTTP 401** and never starts the wo
 treats any 2xx as delivered, so answering 401 is what makes it retry and then surface a failed
 delivery — a silent 200 would discard the response and leave both sides reporting success.
 
+**Event** is _Response Submitted_, the one event empirio.ai delivers.
+
 **Output** controls the shape of the emitted item:
 
 - **Flat Answers** (default) — one item per response with the answers keyed by **question title**,
@@ -326,15 +362,15 @@ delivery — a silent 200 would discard the response and leave both sides report
   or a title that collides with one of the metadata keys, are disambiguated with a ` (2)`, ` (3)` …
   suffix, and the companion key follows the key its question actually got — the second _Comments?_
   arrives as `Comments? (2)` and `Comments? (2) (Other)`. Three kinds of question have no title to
-  key by and fall back to their raw `question_id`, which is where a `q-…` key can still turn up: one
+  key by and fall back to their raw `question_id`, which is where a `q_…` key can still turn up: one
   that was deleted from the survey after this response was stored, one whose title is empty, and one
   whose title is `null`.
 - **Full Payload** — the complete delivery, including the per-cell `answers` array that mirrors the
-  CSV export layout (one entry per scalar answer, checkbox option, matrix row, rank position and
-  free-text companion). Every entry carries `question_id`, `question_title` and `question_type` —
+  CSV export layout (one entry per scalar answer, multiple-choice option, matrix row, rank position
+  and free-text companion). Every entry carries `question_id`, `question_title` and `question_type` —
   so a `Switch` node can branch on the type without looking anything up, and a report can print the
   title without a second call. Beyond those three an entry carries only the identifiers its own kind
-  has. A checkbox entry has `option_id` next to `option_label`, a matrix row has `row_id` and
+  has. A multiple-choice entry has `option_id` next to `option_label`, a matrix row has `row_id` and
   `selected_column_id`, a single-select or rank entry has `selected_option_id` — and a text, number
   or date entry has **none of them**: it is `question_id` + `value`, with `selected_option_id`
   absent rather than `null`. Entries are told apart by which of those identifier fields is present,
@@ -413,9 +449,10 @@ mode-pinned tool. Pinning the mode narrows which fields a model can reach; only 
 list below names both.
 
 `Confirm Delete All` and `Delete Mode` carry `noDataExpression`, which removes the expression editor
-and the editor's "let the model define this parameter" button from those two fields. Seven fields of
-this operation do not carry it — `Survey`, `Response IDs`, `Row Numbers`, `Idempotency Key` and the
-three **Filters** entries — so the editor offers the button on all seven. And on the two that do
+and the editor's "let the model define this parameter" button from those two fields. Six visible fields of
+this operation do not carry it — `Survey`, `Response IDs`, `Row Numbers` and the three **Filters**
+entries — so the editor offers the button on those six. `idempotencyKey` is hidden; a stored
+`$fromAI` expression on it still participates in the measured schema above. And on the two that do
 carry it, it is a guard-rail in the editor, **not** an access control: `noDataExpression` is a
 property of the field _definition_, while the schema is built from the stored _values_, so a workflow
 whose stored parameters already hold `$fromAI` expressions — hand-written, imported, or built by the
@@ -499,8 +536,9 @@ and every one of those calls answers `200`.
 is measured with **Resource** and **Operation** pinned, which is what a node built in the editor
 stores — and the schema is built from stored _values_, the same door the paragraph above the delete
 list describes. A node whose stored **Operation** holds a `$fromAI` expression publishes `operation`
-as a model input as well, next to `surveyId` and `idempotencyKey`: **35** inputs with only
-**Resource** pinned, **47** with neither. On such a node a model given the tool for `Survey → Get`
+as a model input as well, next to `surveyId` and `idempotencyKey`. Leaving selectors unpinned exposes
+the fields of the operations they can select, including the survey builder. On such a node a model
+given the tool for `Survey → Get`
 can select `revertDraft` and name the survey in the same call, and the operation the author chose
 bounds nothing. `Operation` and `Resource` both carry `noDataExpression`, so the editor never offers
 the "let the model define this parameter" button on them — but a workflow imported or built through
@@ -689,8 +727,9 @@ and `5xx` failures, which it does fix.
 
 ### Idempotency
 
-Every write carries an `Idempotency-Key`, and the API applies a repeated key at most once within
-24 hours.
+Every write automatically carries an `Idempotency-Key`, and the API applies a repeated key at most
+once within 24 hours. The editor contains no idempotency input. Saved `idempotencyKey` values remain
+available to the runtime as hidden parameters.
 
 By default the node derives that key from the execution itself, as
 `n8n-<execution>-<node>-<run>-<item>` — the execution ID, the node, the pass over its input and the
@@ -702,8 +741,7 @@ item index. Two consequences worth knowing:
   numbers are a rank that shifts the moment a delete lands, so a retry that counted as a new request
   would remove different rows.
 - **Re-running the workflow is a new write.** A manual re-run, a scheduled run and a second webhook
-  delivery are new executions with new keys, and each is applied on its own. That is usually what you
-  want; when it is not, name the key yourself.
+  delivery are new executions with new keys, and each is applied on its own.
 
 #### As an AI tool
 
@@ -713,8 +751,7 @@ index therefore cannot tell "attempt 2 of one call" from "call 2", so on this pa
 from the call's own resolved parameters instead, as `n8n-<execution>-<node>-t<fingerprint>`. Retries
 stay safe, which is the property that matters for the destructive operations. The trade-off: **two
 tool calls that ask for byte-identical writes inside one execution count as one write.** If an agent
-should be able to create two identical drafts in a single run, give it something to vary — or set
-the **Idempotency Key** field.
+should be able to create two identical drafts in a single run, give it something to vary.
 
 Under an **MCP Server Trigger** there is no execution to derive from at all: n8n does not give the
 node an execution ID on that host, and there is nothing else that separates one MCP session from the
@@ -723,18 +760,11 @@ writes days apart_, the node falls back to a random key there. That means:
 
 > **Writes made through an MCP Server Trigger are not retry-protected.** Do not enable
 > `Retry On Fail` on **Response → Delete** in _Selected Rows_ mode on that host — a retried attempt
-> is a second, independent delete against re-ranked rows. Set the **Idempotency Key** field yourself
-> if you need the guarantee.
+> is a second, independent delete against re-ranked rows.
 
-Set the **Idempotency Key** field to collapse several executions into a single change — from an
-expression that identifies the write, such as an order ID combined with the values being sent. Within
-the 24-hour window a key is tied to the data first sent with it: reusing one after the data changed
-fails with `idempotency_key_conflict` rather than writing, so derive the key from the fields you send
-and not from the record alone.
-
-Leaving the field empty is what asks for the derived key. An expression on it that resolves to
-nothing — `null`, `undefined` or a blank — fails the item instead, because a field filled in to make
-a write repeatable is the last place a silently substituted value belongs.
+A saved key is bound to its request data for 24 hours: reusing it after the data changes fails
+with `idempotency_key_conflict`. A saved expression that resolves to `null`, `undefined` or a blank
+still fails the item, so it cannot silently lose its retry protection.
 
 ### Failed authentications
 
@@ -756,3 +786,24 @@ runtime.
 ## License
 
 [MIT](LICENSE.md)
+
+
+### Partial logic-rule updates
+
+In Update Survey, a logic-rule update sends only the properties selected under **What to Change**.
+Changing just the action preserves the rule's question, condition, compared values and identity.
+**End the Survey** removes the target reference. A targeted action requires a target question.
+Compared-value dropdowns use the rule's current question unless a new question is explicitly selected.
+The forms do not copy an editor-time snapshot into the update.
+
+n8n and Zapier allow several properties to be selected together. Make selects a property group per
+row; **Question, condition and values** updates a complete comparison together. Other properties
+remain unchanged. An incompatible comparison is rejected by the API.
+
+The n8n examples `update-survey-builder.json` and `update-survey-edge-cases.json` in
+`integrations/n8n/examples/` create fresh draft surveys and check persisted results through Get
+steps and assertions. They cover question and option CRUD, reordering, matrix columns,
+translations, partial rule edits, invalid orders, atomic rejection and idempotency. Requests are
+paced to respect the API budget; run the workflows sequentially. They leave drafts for inspection
+and never publish them. The examples use the local development node type `CUSTOM.empirioAi`;
+select a credential pointing to the local API before running them.

@@ -87,63 +87,121 @@ describe('Welcome Page and End Page', () => {
 	];
 
 	/**
-	 * Both fields shipped with a sentence describing what the page *is* and no
-	 * word about what it takes. Unknown keys are dropped, so `headline` and
-	 * `buttonText` — the two most natural guesses — vanished with a `200`.
+	 * These four used to be JSON fields, and the tests here used to pin what
+	 * their descriptions had to *say*: name every accepted key, name what an
+	 * unknown one does, and point the reader who typed `headline` at `title`.
+	 * That was the only defence available — the node never validated the object,
+	 * so a guessed key was measured vanishing behind a `200`.
+	 *
+	 * They are collections now, which settles the same question structurally: an
+	 * author picks keys from a list instead of typing them, so `headline` cannot
+	 * be written and no prose has to warn about it. What is worth pinning is the
+	 * thing prose could never guarantee — that the list offered is exactly the
+	 * one the API takes. A key missing here is a feature quietly dropped; a key
+	 * too many is a `400` on the whole request, which is what `strictSection`
+	 * (`server/platform/_core/contracts/surveys.ts`) does with a name it does not
+	 * know.
 	 */
-	it.each(pages)('documents the keys of $collection / $option', ({ collection, option }) => {
-		const description = collectionOption(collection, option).description ?? '';
+	const optionNames = (collection: string, option: string): string[] =>
+		((collectionOption(collection, option).options ?? []) as INodeProperties[])
+			.map((field) => field.name)
+			.sort();
 
-		expect(description).toMatch(/enabled/);
-		expect(description).toMatch(/title/);
-		expect(description).toMatch(/description/);
+	it.each(pages)('is a collection on $collection / $option', ({ collection, option }) => {
+		expect(collectionOption(collection, option).type).toBe('collection');
 	});
 
-	it.each(pages.filter((page) => page.option === 'endPage'))(
-		'documents the button keys of $collection / $option',
+	it.each(pages.filter((page) => page.option === 'welcomePage'))(
+		'offers exactly the welcome-page keys on $collection',
 		({ collection, option }) => {
-			const description = collectionOption(collection, option).description ?? '';
+			expect(optionNames(collection, option)).toEqual(['description', 'enabled', 'title']);
+		},
+	);
 
-			expect(description).toMatch(/show_button/);
-			expect(description).toMatch(/button_text/);
-			expect(description).toMatch(/button_url/);
+	it.each(pages.filter((page) => page.option === 'endPage'))(
+		'offers exactly the end-page keys on $collection',
+		({ collection, option }) => {
+			expect(optionNames(collection, option)).toEqual([
+				'autoRedirect',
+				'buttonText',
+				'buttonUrl',
+				'description',
+				'enabled',
+				'redirectDelay',
+				'showButton',
+				'showDescription',
+				'showTitle',
+				'title',
+			]);
 		},
 	);
 
 	/**
-	 * `headline` and `buttonText` are the two keys that were measured being
-	 * dropped, so naming the accepted keys is only half the job: the description
-	 * also has to say what an unknown key does, and point the reader who typed
-	 * `headline` at `title`.
-	 *
-	 * Pinned as the **invariant**, not as a sentence. The first version of this
-	 * test asserted the literal phrase `never written`, which was true of the
-	 * platform when it was written and false a day later: `strictSection`
-	 * (`server/platform/_core/contracts/surveys.ts`) stopped dropping the
-	 * unknown key and started answering `400` for the whole request, measured
-	 * writing nothing at all. Pinning the phrase held the description at the old
-	 * behaviour instead of catching the drift. So: the description must say the
-	 * call is *refused*, and must not describe the request going through with
-	 * part of it missing — whichever words it uses to do either.
+	 * The node spells these camelCase because its linter requires it; the API
+	 * takes snake_case. The mapping is stated once, in the `setSectionIntoBody`
+	 * call beside the fields — so what this checks is that nothing is left
+	 * unmapped, which would send the node's own spelling and be refused by name.
 	 */
-	it.each(pages)(
-		'says an unknown key refuses the call on $collection / $option',
-		({ collection, option }) => {
-			const description = collectionOption(collection, option).description ?? '';
+	it.each(pages)('maps every key it offers on $collection / $option', ({ collection, option }) => {
+		const field = collectionOption(collection, option);
+		const preSend = field.routing?.send?.preSend ?? [];
 
-			// The call does not go through.
-			expect(description).toMatch(/\brefus(?:e|es|ed|al|ing)\b/i);
-			// And it is not described as a partial write, which is what the API
-			// used to do and no longer does.
-			expect(description).not.toMatch(/never written|silently|dropped|ignored/i);
-			// The key a reader guesses, and the reason this text exists.
-			expect(description).toMatch(/headline/);
-		},
-	);
+		expect(preSend).toHaveLength(1);
+		// The mapping table is captured in the closure, so it is read back the
+		// only way it can be: by running the action and seeing what comes out.
+		const body: Record<string, unknown> = {};
+		const collected = Object.fromEntries(
+			optionNames(collection, option).map((name) => [name, 'probe']),
+		);
+		const context = {
+			getNodeParameter: () => collected,
+			getNode: () => ({ name: 'test' }),
+		};
+		const requestOptions = { body } as never;
 
-	// The example is what makes the nesting and the casing unambiguous.
-	it.each(pages)('carries a worked example on $collection / $option', ({ collection, option }) => {
-		expect(collectionOption(collection, option).description).toMatch(/Example: `\{/);
+		const action = preSend[0] as (
+			this: unknown,
+			options: unknown,
+		) => Promise<{ body: Record<string, Record<string, unknown>> }>;
+
+		return action
+			.call(context, requestOptions)
+			.then((result: { body: Record<string, Record<string, unknown>> }) => {
+				const section = option === 'welcomePage' ? 'welcome_page' : 'end_page';
+				expect(Object.keys(result.body[section])).toHaveLength(
+					optionNames(collection, option).length,
+				);
+				// Every key that reaches the API is snake_case, never the node's own.
+				for (const key of Object.keys(result.body[section])) {
+					expect(key).toMatch(/^[a-z][a-z_]*$/);
+				}
+			});
+	});
+});
+
+describe('Master Locale', () => {
+	const field = collectionOption('additionalFields', 'masterLocale');
+
+	it('offers the account default and every supported locale as English dropdown options', () => {
+		expect(field.type).toBe('options');
+		expect(field.default).toBe('');
+		expect(
+			((field.options ?? []) as INodePropertyOptions[]).map(({ name, value }) => ({
+				name,
+				value,
+			})),
+		).toEqual([
+			{ name: 'Use Account Default', value: '' },
+			{ name: 'English (United States)', value: 'en-US' },
+			{ name: 'English (United Kingdom)', value: 'en-GB' },
+			{ name: 'German (Germany)', value: 'de-DE' },
+			{ name: 'German (Austria)', value: 'de-AT' },
+			{ name: 'German (Switzerland)', value: 'de-CH' },
+			{ name: 'French', value: 'fr-FR' },
+			{ name: 'Spanish', value: 'es-ES' },
+			{ name: 'Italian', value: 'it-IT' },
+			{ name: 'Dutch', value: 'nl-NL' },
+		]);
 	});
 });
 

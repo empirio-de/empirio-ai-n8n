@@ -1,6 +1,7 @@
-import type { IHttpRequestOptions } from 'n8n-workflow';
+import { NodeHelpers, type IHttpRequestOptions } from 'n8n-workflow';
 import { describe, expect, it } from 'vitest';
 
+import { EmpirioAi } from '../nodes/EmpirioAi/EmpirioAi.node';
 import { setIdempotencyKey } from '../nodes/EmpirioAi/GenericFunctions';
 
 /**
@@ -286,7 +287,7 @@ describe('setIdempotencyKey — with no execution to name', () => {
 	});
 });
 
-describe('setIdempotencyKey — the field the author fills in', () => {
+describe('setIdempotencyKey — saved explicit keys', () => {
 	it('uses the key entered in the node, trimmed', async () => {
 		expect(await keyFor({ idempotencyKey: '  order-4711  ' })).toBe('order-4711');
 	});
@@ -326,5 +327,26 @@ describe('setIdempotencyKey — the field the author fills in', () => {
 		await expect(
 			keyFor({ idempotencyKey: { id: 4711 }, stored: '={{ $json }}' }),
 		).rejects.toThrow(/Idempotency Key/);
+	});
+});
+
+
+describe('idempotency parameters are internal', () => {
+	const description = new EmpirioAi().description;
+
+	it('hides every key input while retaining saved values through n8n parameter resolution', () => {
+		const fields = description.properties.filter((field) => field.name === 'idempotencyKey');
+		expect(fields.length).toBeGreaterThan(0);
+		for (const field of fields) {
+			expect(field.type).toBe('hidden');
+		}
+		for (const stored of ['saved-write-123', '={{ $json.writeId }}']) {
+			const resolved = NodeHelpers.getNodeParameters(
+				description.properties,
+				{ resource: 'survey', operation: 'update', idempotencyKey: stored },
+				true, false, { typeVersion: 1 }, description,
+			);
+			expect(resolved?.idempotencyKey).toBe(stored);
+		}
 	});
 });
