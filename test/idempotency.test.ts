@@ -287,7 +287,7 @@ describe('setIdempotencyKey — with no execution to name', () => {
 	});
 });
 
-describe('setIdempotencyKey — saved explicit keys', () => {
+describe('setIdempotencyKey — stored explicit keys', () => {
 	it('uses the key entered in the node, trimmed', async () => {
 		expect(await keyFor({ idempotencyKey: '  order-4711  ' })).toBe('order-4711');
 	});
@@ -334,13 +334,13 @@ describe('setIdempotencyKey — saved explicit keys', () => {
 describe('idempotency parameters are internal', () => {
 	const description = new EmpirioAi().description;
 
-	it('hides every key input while retaining saved values through n8n parameter resolution', () => {
+	it('offers no key control in the editor and resolves a stored value through n8n', () => {
 		const fields = description.properties.filter((field) => field.name === 'idempotencyKey');
 		expect(fields.length).toBeGreaterThan(0);
 		for (const field of fields) {
 			expect(field.type).toBe('hidden');
 		}
-		for (const stored of ['saved-write-123', '={{ $json.writeId }}']) {
+		for (const stored of ['write-123', '={{ $json.writeId }}']) {
 			const resolved = NodeHelpers.getNodeParameters(
 				description.properties,
 				{ resource: 'survey', operation: 'update', idempotencyKey: stored },

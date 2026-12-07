@@ -39,14 +39,13 @@
         "resource": "survey",
         "operation": "create",
         "mode": "manual",
-        "title": "=01 — Update Survey — Builder und Teilupdates — {{$execution.id}}",
         "questionInput": "builder",
         "questionsBuilder": {
           "question": [
             {
               "type": "single-choice",
               "question": "Contact channel?",
-              "answerOptions": {
+              "options": {
                 "entry": [
                   {
                     "label": "Email"
@@ -97,8 +96,15 @@
           ]
         },
         "additionalFields": {
-          "multiLanguageEnabled": true,
-          "additionalLocales": "de-DE"
+          "settings": {
+            "general": {
+              "title": "=01 — Update Survey — Builder und Teilupdates — {{$execution.id}}"
+            },
+            "language": {
+              "multiLanguageEnabled": true,
+              "additionalLocales": "de-DE"
+            }
+          }
         }
       }
     },
@@ -168,15 +174,15 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "questionChanges": {
+        "questionOperations": {
           "change": [
             {
-              "edit": "add",
+              "op": "add",
               "type": "text",
               "question": "New comment?"
             },
             {
-              "edit": "update",
+              "op": "update",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[2].question_id }}",
               "updateFields": {
                 "question": "Updated service score?",
@@ -186,17 +192,17 @@
             }
           ]
         },
-        "optionChanges": {
+        "optionOperations": {
           "change": [
             {
-              "edit": "add",
+              "op": "add",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "label": "Chat"
             },
             {
-              "edit": "add",
+              "op": "add",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
-              "optionField": "matrix_columns",
+              "field": "matrix_columns",
               "label": "Neutral"
             }
           ]
@@ -282,43 +288,43 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "questionChanges": {
+        "questionOperations": {
           "change": [
             {
-              "edit": "reorder",
+              "op": "reorder",
               "order": "={{ $('Read additions').first().json.draft.questions.map(q=>q.question_id).reverse() }}"
             }
           ]
         },
-        "optionChanges": {
+        "optionOperations": {
           "change": [
             {
-              "edit": "rename",
+              "op": "rename",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "optionId": "={{ $('Read baseline').first().json.draft.questions[0].options[0].option_id }}",
               "label": "E-Mail updated"
             },
             {
-              "edit": "reorder",
+              "op": "reorder",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "order": "={{ $('Read additions').first().json.draft.questions[0].options.map(o=>o.option_id).reverse() }}"
             },
             {
-              "edit": "reorder",
+              "op": "reorder",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
-              "optionField": "matrix_columns",
+              "field": "matrix_columns",
               "order": "={{ $('Read additions').first().json.draft.questions[3].matrix_columns.map(o=>o.option_id).reverse() }}"
             }
           ]
         },
-        "logicChanges": {
+        "logicRuleOperations": {
           "change": [
             {
-              "edit": "add",
+              "op": "add",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "condition": "equals",
               "optionValues": "={{ [$('Read baseline').first().json.draft.questions[0].options[0].option_id] }}",
-              "ruleAction": "skip-to",
+              "action": "skip-to",
               "targetQuestionId": "={{ $('Read baseline').first().json.draft.questions[4].question_id }}"
             }
           ]
@@ -404,15 +410,15 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "logicChanges": {
+        "logicRuleOperations": {
           "change": [
             {
-              "edit": "update",
+              "op": "update",
               "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}",
               "ruleFields": [
                 "action"
               ],
-              "ruleAction": "end-survey",
+              "action": "end-survey",
               "questionId": "q_stale",
               "condition": "contains",
               "value": "stale",
@@ -504,10 +510,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "logicChanges": {
+        "logicRuleOperations": {
           "change": [
             {
-              "edit": "update",
+              "op": "update",
               "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}",
               "ruleFields": [
                 "values"
@@ -597,10 +603,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "logicChanges": {
+        "logicRuleOperations": {
           "change": [
             {
-              "edit": "update",
+              "op": "update",
               "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}",
               "ruleFields": [
                 "condition"
@@ -690,17 +696,17 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "translationChanges": {
+        "translations": {
           "change": [
             {
-              "edit": "survey",
+              "op": "survey",
               "locale": "de-DE",
               "text": {
                 "title": "Lokaler Regressionstest"
               }
             },
             {
-              "edit": "question",
+              "op": "question",
               "locale": "de-DE",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
               "text": {
@@ -708,10 +714,10 @@
               }
             },
             {
-              "edit": "option",
+              "op": "option",
               "locale": "de-DE",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
-              "optionField": "matrix_columns",
+              "field": "matrix_columns",
               "optionId": "={{ $('Read baseline').first().json.draft.questions[3].matrix_columns[0].option_id }}",
               "label": "Gut"
             }
@@ -798,20 +804,20 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "questionChanges": {
+        "questionOperations": {
           "change": [
             {
-              "edit": "delete",
+              "op": "delete",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[4].question_id }}"
             }
           ]
         },
-        "optionChanges": {
+        "optionOperations": {
           "change": [
             {
-              "edit": "delete",
+              "op": "delete",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[3].question_id }}",
-              "optionField": "matrix_columns",
+              "field": "matrix_columns",
               "optionId": "={{ $('Read baseline').first().json.draft.questions[3].matrix_columns[1].option_id }}"
             }
           ]
@@ -897,10 +903,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "logicChanges": {
+        "logicRuleOperations": {
           "change": [
             {
-              "edit": "update",
+              "op": "update",
               "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}",
               "ruleFields": [
                 "question",
@@ -996,14 +1002,14 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "logicChanges": {
+        "logicRuleOperations": {
           "change": [
             {
-              "edit": "add",
+              "op": "add",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "condition": "equals",
               "optionValues": "={{ [$('Read baseline').first().json.draft.questions[0].options[1].option_id] }}",
-              "ruleAction": "end-survey"
+              "action": "end-survey"
             }
           ]
         }
@@ -1088,10 +1094,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "optionChanges": {
+        "optionOperations": {
           "change": [
             {
-              "edit": "delete",
+              "op": "delete",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "optionId": "={{ $('Read baseline').first().json.draft.questions[0].options[1].option_id }}"
             }
@@ -1178,14 +1184,14 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "logicChanges": {
+        "logicRuleOperations": {
           "change": [
             {
-              "edit": "delete",
+              "op": "delete",
               "ruleId": "={{ $('Read rules').first().json.draft.logic_rules[0].rule_id }}"
             },
             {
-              "edit": "delete",
+              "op": "delete",
               "ruleId": "={{ $('Read dependent rule').first().json.draft.logic_rules[1].rule_id }}"
             }
           ]

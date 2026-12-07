@@ -1,62 +1,232 @@
 {
-  "responses_export": [
-    "answer_filters",
-    "date_from",
-    "date_to",
-    "format",
+  "folder_create": [
     "idempotency_key",
-    "include_incomplete_participations",
-    "survey_id",
-    "time_zone"
+    "name"
   ],
-  "responses_export_charts": [
+  "folder_delete": [
+    "folder_id",
+    "idempotency_key"
+  ],
+  "folder_list": [],
+  "folder_update": [
+    "folder_id",
+    "idempotency_key",
+    "name",
+    "position"
+  ],
+  "invite_create": [
+    "count",
+    "idempotency_key",
+    "invites",
+    "label_prefix",
+    "survey_id"
+  ],
+  "invite_delete": [
+    "idempotency_key",
+    "invite_id",
+    "survey_id"
+  ],
+  "invite_list": [
+    "survey_id"
+  ],
+  "invite_update": [
+    "is_active",
+    "idempotency_key",
+    "invite_id",
+    "label",
+    "renew_code",
+    "survey_id"
+  ],
+  "responses_aggregates": [
+    "ab_assignment",
+    "ab_seen",
+    "ab_test_id",
     "answer_filters",
     "date_from",
     "date_to",
-    "format",
-    "idempotency_key",
+    "group_by",
     "include_incomplete_participations",
+    "include_quiz_metrics",
+    "passed",
+    "question_ids",
+    "score_max",
+    "score_min",
+    "session_id",
+    "session_ids",
     "survey_id",
-    "time_zone"
+    "url_params"
+  ],
+  "responses_crosstab": [
+    "ab_assignment",
+    "ab_seen",
+    "passed",
+    "row_question_id",
+    "column_question_id",
+    "score_max",
+    "score_min",
+    "session_id",
+    "session_ids",
+    "survey_id",
+    "url_params"
   ],
   "responses_delete": [
     "date_from",
     "date_to",
     "idempotency_key",
     "include_incomplete_participations",
-    "mode",
+    "selection",
     "response_ids",
     "row_numbers",
     "survey_id"
   ],
+  "responses_export": [
+    "ab_assignment",
+    "ab_seen",
+    "answer_filters",
+    "date_from",
+    "date_to",
+    "format",
+    "idempotency_key",
+    "include_incomplete_participations",
+    "passed",
+    "score_max",
+    "score_min",
+    "session_id",
+    "session_ids",
+    "survey_id",
+    "time_zone",
+    "url_params"
+  ],
+  "responses_export_files": [
+    "file_id",
+    "question_id",
+    "response_id",
+    "survey_id"
+  ],
+  "responses_export_charts": [
+    "ab_assignment",
+    "ab_seen",
+    "answer_filters",
+    "date_from",
+    "date_to",
+    "format",
+    "idempotency_key",
+    "include_incomplete_participations",
+    "passed",
+    "score_max",
+    "score_min",
+    "session_id",
+    "session_ids",
+    "survey_id",
+    "time_zone",
+    "url_params"
+  ],
+  "responses_list": [
+    "ab_assignment",
+    "ab_seen",
+    "date_from",
+    "date_to",
+    "include_incomplete_participations",
+    "limit",
+    "offset",
+    "order",
+    "passed",
+    "score_max",
+    "score_min",
+    "session_id",
+    "session_ids",
+    "since",
+    "sort_by",
+    "sort_direction",
+    "survey_id",
+    "url_params"
+  ],
+  "responses_survey_stats": [
+    "ab_assignment",
+    "ab_seen",
+    "answer_filters",
+    "date_from",
+    "date_to",
+    "include_incomplete_participations",
+    "passed",
+    "score_max",
+    "score_min",
+    "session_id",
+    "session_ids",
+    "survey_id",
+    "url_params"
+  ],
   "survey_create": [
     "ai_prompt",
-    "design",
+    "appearance",
     "end_page",
     "idempotency_key",
     "logic_rules",
-    "metadata",
     "mode",
+    "pages",
     "questions",
-    "schedule",
     "settings",
+    "share",
     "translations",
     "welcome_page"
   ],
+  "survey_delete": [
+    "idempotency_key",
+    "survey_id"
+  ],
+  "survey_duplicate": [
+    "idempotency_key",
+    "survey_id"
+  ],
   "survey_edit": [
     "ai_prompt",
-    "design",
+    "appearance",
     "end_page",
     "idempotency_key",
     "logic_rule_operations",
-    "metadata",
     "mode",
     "option_operations",
+    "pages",
     "question_operations",
-    "schedule",
     "settings",
+    "share",
     "survey_id",
     "translations",
     "welcome_page"
+  ],
+  "survey_get": [
+    "survey_id"
+  ],
+  "survey_list": [
+    "folder_id",
+    "limit",
+    "offset",
+    "status",
+    "survey_mode"
+  ],
+  "survey_move": [
+    "create_if_missing",
+    "folder_id",
+    "folder_name",
+    "idempotency_key",
+    "survey_id"
+  ],
+  "survey_publish": [
+    "idempotency_key",
+    "survey_id"
+  ],
+  "survey_revert_draft": [
+    "idempotency_key",
+    "survey_id"
+  ],
+  "survey_unpublish": [
+    "idempotency_key",
+    "survey_id"
+  ],
+  "survey_mode_update": [
+    "idempotency_key",
+    "survey_id",
+    "survey_mode",
+    "version"
   ]
 }

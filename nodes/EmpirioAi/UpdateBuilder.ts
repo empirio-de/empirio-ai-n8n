@@ -29,7 +29,7 @@ const manualUpdate = { resource: ['survey'], operation: ['update'], mode: ['manu
 /**
  * Reuse the single-edit forms inside a row, with row-local display conditions.
  *
- * `edit` goes FIRST in the rebuilt `show`, and that order is load bearing.
+ * `op` goes FIRST in the rebuilt `show`, and that order is load bearing.
  * `displayParameter` walks a `show` object in key order and returns *true* the
  * moment it meets a value it cannot resolve (n8n-workflow/node-helpers.js) — an
  * expression is one. A question field's own condition is on `type`, which an
@@ -56,10 +56,10 @@ function rowFields(
 			rest.typeOptions = {
 				...rest.typeOptions,
 				loadOptionsMethod: 'getBuilderQuestionOptions',
-				loadOptionsDependsOn: ['surveyId', '&questionId', '&optionField'],
+				loadOptionsDependsOn: ['surveyId.value', '&questionId', '&field'],
 			};
 		return [
-			{ ...rest, displayOptions: { ...field.displayOptions, show: { edit: active, ...show } } },
+			{ ...rest, displayOptions: { ...field.displayOptions, show: { op: active, ...show } } },
 		];
 	});
 }
@@ -73,9 +73,11 @@ function orderField(options: boolean): INodeProperties {
 		required: true,
 		typeOptions: {
 			loadOptionsMethod: options ? 'getBuilderQuestionOptions' : 'getDraftQuestions',
-			loadOptionsDependsOn: options ? ['surveyId', '&questionId', '&optionField'] : ['surveyId'],
+			loadOptionsDependsOn: options
+				? ['surveyId.value', '&questionId', '&field']
+				: ['surveyId.value'],
 		},
-		displayOptions: { show: { edit: ['reorder'] } },
+		displayOptions: { show: { op: ['reorder'] } },
 		description:
 			'Select every item in its new order, or provide an ordered list using an <a href="https://docs.n8n.io/code/expressions/">expression</a>. Each item must occur exactly once.',
 	};
@@ -103,8 +105,9 @@ function group(
 				displayName: 'Change',
 				values: [
 					{
+						// `op`, as each entry of the operation lists is keyed.
 						displayName: 'Change',
-						name: 'edit',
+						name: 'op',
 						type: 'options',
 						noDataExpression: true,
 						options: choices,
@@ -133,7 +136,7 @@ questionUpdates.options = [
 		type: 'string',
 		default: '',
 		typeOptions: { rows: 3 },
-		description: 'Body text of a content block or consent question',
+		description: 'Body text of a content block or consent question. Images (`&lt;img&gt;` with an `https` URL, imported like an option image: PNG, JPEG or WebP, at most 5 MiB, 6,000 pixels per side and 16 megapixels) only in content blocks.',
 	},
 	{
 		displayName: 'Scale Maximum',
@@ -141,7 +144,7 @@ questionUpdates.options = [
 		type: 'number',
 		default: 5,
 		typeOptions: { minValue: 1 },
-		description: 'Maximum of a rating or scale; must be supported by the question type',
+		description: 'Maximum of a rating or scale. It must be supported by the question type.',
 	},
 ];
 
@@ -151,11 +154,11 @@ const optionRows = rowFields(answerOptionFields, {
 	delete: 'delete',
 });
 for (const field of optionRows) {
-	if (['questionId', 'optionField'].includes(field.name)) field.displayOptions = undefined;
+	if (['questionId', 'field'].includes(field.name)) field.displayOptions = undefined;
 }
 const logicRows = rowFields(logicRuleFields, { create: 'add', delete: 'delete' });
 const ruleSelector = logicRows.find((field) => field.name === 'ruleId')!;
-ruleSelector.displayOptions!.show!.edit = ['update', 'delete'];
+ruleSelector.displayOptions!.show!.op = ['update', 'delete'];
 ruleSelector.description =
 	'The existing rule to change or delete. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.';
 logicRows.push(...logicUpdateFields);
@@ -165,16 +168,16 @@ const translationRows = rowFields(
 	{ updateSurvey: 'survey', updateQuestion: 'question' },
 );
 for (const field of translationRows) {
-	const active = field.displayOptions?.show?.edit;
+	const active = field.displayOptions?.show?.op;
 	if (
 		Array.isArray(active) &&
 		['locale', 'questionId', 'status', 'translationNotice'].includes(field.name)
 	)
 		active.push('option');
 }
-for (const name of ['optionField', 'optionId']) {
+for (const name of ['field', 'optionId']) {
 	const source = optionRows.find((field) => field.name === name)!;
-	translationRows.push({ ...source, displayOptions: { show: { edit: ['option'] } } });
+	translationRows.push({ ...source, displayOptions: { show: { op: ['option'] } } });
 }
 translationRows.push({
 	displayName: 'Translation',
@@ -183,7 +186,7 @@ translationRows.push({
 	default: '',
 	required: true,
 	description: 'Translated answer label',
-	displayOptions: { show: { edit: ['option'] } },
+	displayOptions: { show: { op: ['option'] } },
 });
 
 export const updateBuilderFields: INodeProperties[] = [
@@ -202,7 +205,7 @@ export const updateBuilderFields: INodeProperties[] = [
 			'Build changes from fields, or supply operation lists as JSON. General settings are available in both modes.',
 	},
 	group(
-		'questionChanges',
+		'questionOperations',
 		'Questions',
 		[
 			{ name: 'Add', value: 'add' },
@@ -213,7 +216,7 @@ export const updateBuilderFields: INodeProperties[] = [
 		[...questionRows, orderField(false)],
 	),
 	group(
-		'optionChanges',
+		'optionOperations',
 		'Answer Options',
 		[
 			{ name: 'Add', value: 'add' },
@@ -224,7 +227,7 @@ export const updateBuilderFields: INodeProperties[] = [
 		[...optionRows, orderField(true)],
 	),
 	group(
-		'logicChanges',
+		'logicRuleOperations',
 		'Logic Rules',
 		[
 			{ name: 'Add', value: 'add' },
@@ -234,7 +237,7 @@ export const updateBuilderFields: INodeProperties[] = [
 		logicRows,
 	),
 	group(
-		'translationChanges',
+		'translations',
 		'Translations',
 		[
 			{ name: 'Survey Text', value: 'survey' },
@@ -246,36 +249,31 @@ export const updateBuilderFields: INodeProperties[] = [
 ];
 
 const compilers: Record<string, Record<string, PreSendAction>> = {
-	questionChanges: {
+	questionOperations: {
 		add: buildQuestionAddIntoBody,
 		update: buildQuestionUpdateIntoBody,
 		delete: buildQuestionDeleteIntoBody,
 	},
-	optionChanges: {
+	optionOperations: {
 		add: buildOptionAddIntoBody,
 		rename: buildOptionRenameIntoBody,
 		delete: buildOptionDeleteIntoBody,
 	},
-	logicChanges: {
+	logicRuleOperations: {
 		add: buildLogicRuleAddIntoBody,
 		update: buildLogicRuleUpdateIntoBody,
 		delete: buildLogicRuleDeleteIntoBody,
 	},
-	translationChanges: {
+	translations: {
 		survey: buildSurveyTranslationIntoBody,
 		question: buildQuestionTranslationIntoBody,
 	},
 };
+/** Each builder group, named like the request key it fills. */
 const sections: Record<string, string> = {
-	questionChanges: 'question_operations',
-	optionChanges: 'option_operations',
-	logicChanges: 'logic_rule_operations',
-	translationChanges: 'translations',
-};
-const jsonFields: Record<string, string> = {
-	question_operations: 'questionOperations',
-	option_operations: 'optionOperations',
-	logic_rule_operations: 'logicRuleOperations',
+	questionOperations: 'question_operations',
+	optionOperations: 'option_operations',
+	logicRuleOperations: 'logic_rule_operations',
 	translations: 'translations',
 };
 
@@ -315,7 +313,7 @@ export const buildUpdateIntoBody: PreSendAction = async function (requestOptions
 	if (!['builder', 'json'].includes(input))
 		throw new NodeOperationError(this.getNode(), 'Choose Builder or JSON');
 	if (input === 'json') return requestOptions;
-	for (const key of Object.keys(jsonFields)) delete body[key];
+	for (const key of Object.values(sections)) delete body[key];
 	for (const [groupName, section] of Object.entries(sections)) {
 		const collection = this.getNodeParameter(groupName, {}) as IDataObject;
 		const rows = collection?.change ?? [];
@@ -330,10 +328,10 @@ export const buildUpdateIntoBody: PreSendAction = async function (requestOptions
 					this.getNode(),
 					`${groupName}: change ${index + 1} must be an object`,
 				);
-			const edit = String(row.edit ?? '');
+			const op = String(row.op ?? '');
 			let patch: IDataObject;
-			if (groupName === 'translationChanges' && edit === 'option') {
-				const field = String(row.optionField ?? 'options');
+			if (groupName === 'translations' && op === 'option') {
+				const field = String(row.field ?? 'options');
 				if (!['options', 'matrix_rows', 'matrix_columns'].includes(field))
 					throw new NodeOperationError(this.getNode(), 'Choose a valid answer list');
 				const result = await buildQuestionTranslationIntoBody.call(
@@ -354,7 +352,7 @@ export const buildUpdateIntoBody: PreSendAction = async function (requestOptions
 					translated[field] = translated.options;
 					delete translated.options;
 				}
-			} else if (edit === 'reorder' && ['questionChanges', 'optionChanges'].includes(groupName)) {
+			} else if (op === 'reorder' && ['questionOperations', 'optionOperations'].includes(groupName)) {
 				if (
 					!Array.isArray(row.order) ||
 					!row.order.length ||
@@ -363,7 +361,7 @@ export const buildUpdateIntoBody: PreSendAction = async function (requestOptions
 				) {
 					throw new NodeOperationError(this.getNode(), 'Choose every item once in the new order');
 				}
-				if (groupName === 'optionChanges' && !String(row.questionId ?? '').trim())
+				if (groupName === 'optionOperations' && !String(row.questionId ?? '').trim())
 					throw new NodeOperationError(
 						this.getNode(),
 						'Choose the question whose options should be reordered',
@@ -373,14 +371,14 @@ export const buildUpdateIntoBody: PreSendAction = async function (requestOptions
 						{
 							op: 'reorder',
 							order: row.order,
-							...(groupName === 'optionChanges'
-								? { question_id: row.questionId, field: row.optionField ?? 'options' }
+							...(groupName === 'optionOperations'
+								? { question_id: row.questionId, field: row.field ?? 'options' }
 								: {}),
 						},
 					],
 				};
 			} else {
-				const compile = compilers[groupName]?.[edit];
+				const compile = compilers[groupName]?.[op];
 				if (!compile)
 					throw new NodeOperationError(
 						this.getNode(),

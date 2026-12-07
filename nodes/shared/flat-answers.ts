@@ -17,9 +17,8 @@ import type { IDataObject } from 'n8n-workflow';
  * Re-aggregating the cells here would be a second implementation of the
  * option-label resolution semantics, and the two would drift.
  *
- * Consumers that need identifier stability across a question rename use the
- * `Full Payload` output, where every entry carries its stable `question_id`,
- * `option_id`, `row_id` and `selected_*_id`.
+ * The item also carries `answers_flat` itself, for stable question-ID keys.
+ * `Full Payload` additionally carries the per-cell option and row identifiers.
  */
 
 /** One entry of the delivery's `response.answers` cell list. */
@@ -36,18 +35,34 @@ export interface AnswerCellEntry {
  * Seeding the collision set with these is what stops a question titled
  * "Survey Title" from silently overwriting the envelope's `survey_title`.
  * With question-ID keys this collision was impossible; keying on
- * author-written titles makes it reachable.
+ * author-written titles makes it reachable. Listed even when a delivery leaves
+ * them out, so a title's suffix does not depend on which of them a response
+ * carries; a delivery field missing from this list is reserved when present.
  */
 export const FLAT_ENVELOPE_KEYS = [
+	'event',
 	'delivery_id',
 	'survey_id',
 	'survey_title',
 	'survey_version',
-	'responded_at',
+	'completed_at',
 	'response_id',
-	'response_locale',
+	'locale',
 	'duration_seconds',
 	'ended_by_logic',
+	'survey_mode',
+	'session_id',
+	'session_name',
+	'url_params',
+	'ab_assignment',
+	'ab_seen',
+	'quiz_score',
+	'quiz_max_score',
+	'quiz_percentage',
+	'quiz_passed',
+	'quiz_definition_version',
+	'quiz_result',
+	'answers_flat',
 ] as const;
 
 /** Suffix shown for that companion in the flat item, matching the Zapier field labels. */
@@ -139,18 +154,21 @@ function questionsFromCells(answers: readonly AnswerCellEntry[]): QuestionFromCe
  *                          unanswered, so every response yields the same key
  *                          set. Without it the item shape varies per response
  *                          and column-mapping nodes downstream shift.
+ * @param reserved          Further keys the item carries beside the answers,
+ *                          on top of {@link FLAT_ENVELOPE_KEYS}.
  */
 export function buildFlatAnswers(
 	answersFlat: IDataObject,
 	answers: readonly AnswerCellEntry[],
 	includeUnanswered: boolean,
+	reserved: Iterable<string> = [],
 ): IDataObject {
 	// Collected as pairs rather than assigned onto an object: a question titled
 	// `__proto__` would hit `Object.prototype`'s accessor on assignment and
 	// create no own property at all, silently dropping the answer.
 	// `Object.fromEntries` defines own properties instead.
 	const entries: Array<[string, unknown]> = [];
-	const taken = new Set<string>(FLAT_ENVELOPE_KEYS);
+	const taken = new Set<string>([...FLAT_ENVELOPE_KEYS, ...reserved]);
 	const consumed = new Set<string>();
 
 	// Survey order, which is the order the cell list is built in.

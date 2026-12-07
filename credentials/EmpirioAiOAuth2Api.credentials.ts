@@ -23,7 +23,7 @@ export class EmpirioAiOAuth2Api implements ICredentialType {
 	properties: INodeProperties[] = [
 		{
 			displayName:
-				'Create an OAuth client under Integrations in the empirio dashboard and register this exact redirect URL with it: the "OAuth Redirect URL" shown below.',
+				'Create an OAuth client under Integrations in the empirio.ai dashboard and register this exact redirect URL with it: the "OAuth Redirect URL" shown below.',
 			name: 'setupNotice',
 			type: 'notice',
 			default: '',

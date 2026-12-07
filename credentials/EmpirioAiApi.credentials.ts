@@ -25,7 +25,7 @@ export class EmpirioAiApi implements ICredentialType {
 			required: true,
 			placeholder: 'e.g. sk_live_…',
 			description:
-				'REST API key created under Integrations in the empirio dashboard. The key is shown once, when it is created.',
+				'REST API key created under Integrations in the empirio.ai dashboard. The key is shown once, when it is created.',
 		},
 		{
 			// Hidden and constant: the node's requestDefaults and the credential

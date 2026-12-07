@@ -1,4 +1,4 @@
-import type { INodeProperties, PostReceiveAction, PreSendAction } from 'n8n-workflow';
+import type { INodeProperties, PreSendAction } from 'n8n-workflow';
 import { describe, expect, it, vi } from 'vitest';
 
 import { EmpirioAi } from '../nodes/EmpirioAi/EmpirioAi.node';
@@ -6,11 +6,16 @@ import { getOffsetPaginator } from '../nodes/EmpirioAi/Pagination';
 import {
 	buildQuestionsIntoBody,
 	parseJsonIntoBody,
-	rejectAscendingWithIncomplete,
-	setAiTitleIntoBody,
+	rejectIncompatibleListOptions,
 	setIdempotencyKey,
 } from '../nodes/EmpirioAi/GenericFunctions';
-import { findOperation, operationValues, resolveRequest, visibleFields } from './helpers';
+import {
+	findOperation,
+	operationValues,
+	outputActions,
+	resolveRequest,
+	visibleFields,
+} from './helpers';
 
 const SURVEY_ID = '3f8d4b21-7a95-4c6e-89b1-2d5e7f1c9a34';
 
@@ -55,7 +60,11 @@ function sendMapping(parameters: Record<string, unknown>) {
 describe('node description', () => {
 	it('declares each credential for its authentication method', () => {
 		expect(new EmpirioAi().description.credentials).toEqual([
-			{ name: 'empirioAiOAuth2AutoApi', required: true, displayOptions: { show: { authentication: ['oAuth2Auto'] } } },
+			{
+				name: 'empirioAiOAuth2AutoApi',
+				required: true,
+				displayOptions: { show: { authentication: ['oAuth2Auto'] } },
+			},
 			{
 				name: 'empirioAiApi',
 				required: true,
@@ -95,7 +104,7 @@ describe('node description', () => {
 		expect(surveyGet).toMatch(/plan_gate\.status.*clear.*blocked.*unresolved/i);
 		expect(publish).toMatch(/plan_features_exceeded.*Get first/i);
 		expect(aggregates).toMatch(/sparse.*omitting zero-count/i);
-		expect(aggregates).toMatch(/respondents.*exceed 100%.*totalSelections/i);
+		expect(aggregates).toMatch(/respondents.*exceed 100%.*selection_count/i);
 		expect(chartExport).toMatch(/complete configured.*count 0/i);
 	});
 });
@@ -154,7 +163,7 @@ describe('survey routing', () => {
 			if (operation in UNWRAP_EXCEPTIONS) continue;
 
 			expect(
-				findOperation(properties, 'survey', operation).routing?.output?.postReceive,
+				outputActions(findOperation(properties, 'survey', operation)),
 				`survey:${operation} does not unwrap the REST envelope. Give it \`unwrapData\`, or ` +
 					'record the reason it does something else in UNWRAP_EXCEPTIONS.',
 			).toEqual([{ type: 'rootProperty', properties: { property: 'data' } }]);
@@ -173,7 +182,7 @@ describe('survey routing', () => {
 		const operation = findOperation(properties, 'survey', 'delete');
 
 		expect(operation.routing?.request?.method).toBe('DELETE');
-		expect(operation.routing?.output?.postReceive).toEqual([
+		expect(outputActions(operation)).toEqual([
 			{ type: 'set', properties: { value: '={{ { "deleted": true } }}' } },
 		]);
 	});
@@ -214,7 +223,6 @@ describe('survey routing', () => {
 	it('maps the manual create fields onto the request body', () => {
 		expect(sendMapping({ resource: 'survey', operation: 'create', mode: 'manual' })).toEqual([
 			{ name: 'mode', type: 'body', property: 'mode' },
-			{ name: 'title', type: 'body', property: 'metadata.title' },
 		]);
 	});
 
@@ -274,10 +282,10 @@ const JSON_BODY_FIELDS = [
 		sample: { metadata: { 'en-US': { title: 'Title' } } } as unknown,
 	},
 	{
-		path: 'updateFields.logicRuleOperations',
-		displayName: 'Logic Rule Operations',
-		property: 'logic_rule_operations',
-		sample: [{ op: 'delete', rule_id: 'r1' }] as unknown,
+		path: 'updateFields.questionOperations',
+		displayName: 'Question Operations',
+		property: 'question_operations',
+		sample: [{ op: 'delete', question_id: 'q_1' }] as unknown,
 	},
 	{
 		path: 'updateFields.optionOperations',
@@ -286,22 +294,16 @@ const JSON_BODY_FIELDS = [
 		sample: [{ op: 'delete', option_id: 'opt_1' }] as unknown,
 	},
 	{
-		path: 'updateFields.questionOperations',
-		displayName: 'Question Operations',
-		property: 'question_operations',
-		sample: [{ op: 'delete', question_id: 'q_1' }] as unknown,
+		path: 'updateFields.logicRuleOperations',
+		displayName: 'Logic Rule Operations',
+		property: 'logic_rule_operations',
+		sample: [{ op: 'delete', rule_id: 'r1' }] as unknown,
 	},
 	{
 		path: 'updateFields.translations',
 		displayName: 'Translations',
 		property: 'translations',
 		sample: { metadata: { 'en-US': { title: 'Survey' } } } as unknown,
-	},
-	{
-		path: 'options.answerFilters',
-		displayName: 'Answer Filters',
-		property: 'answer_filters',
-		sample: [{ question_id: 'q_1', answer: 'opt_1' }] as unknown,
 	},
 ] as const;
 
@@ -348,6 +350,8 @@ describe('JSON fields', () => {
 	// malformed settings applied the title, discarded the settings and reported
 	// success. Parsing in a preSend is what makes that failure visible.
 	it('covers every JSON field the node declares', () => {
+		// The released set and nothing more: survey-mode features are typed
+		// builder fields, never a JSON field per topic.
 		expect(declaredJsonFields().map((entry) => entry.path)).toEqual([
 			// Put on the body by buildQuestionsIntoBody, which reads the builder
 			// and the JSON input together and is covered on its own below.
@@ -413,7 +417,7 @@ describe('JSON fields', () => {
 				preSendOf(path).call(
 					parameterContext({ [path]: '{not json' }) as never,
 					{
-						body: { 'metadata.title': 'Applied anyway' },
+						body: { settings: { general: { title: 'Applied anyway' } } },
 					} as never,
 				),
 			).rejects.toThrow(displayName);
@@ -444,7 +448,7 @@ describe('JSON fields', () => {
 				await expect(
 					preSendOf(path).call(
 						parameterContext({ [path]: resolved }, { [path]: expression }) as never,
-						{ body: { mode: 'manual', metadata: { description: 'Applied anyway' } } } as never,
+						{ body: { mode: 'manual', settings: { general: { title: 'Applied anyway' } } } } as never,
 					),
 				).rejects.toThrow(displayName);
 			});
@@ -513,74 +517,27 @@ describe('response routing', () => {
 	// `expect([]).toContain(x)` fails the way the sentence reads.
 	it('guards the incompatible list order', () => {
 		expect(findOperation(properties, 'response', 'getAll').routing?.send?.preSend ?? []).toContain(
-			rejectAscendingWithIncomplete,
+			rejectIncompatibleListOptions,
 		);
-	});
-
-	it('unwraps the crosstab payload to its own root', () => {
-		expect(
-			findOperation(properties, 'response', 'getCrosstab').routing?.output?.postReceive,
-		).toEqual([{ type: 'rootProperty', properties: { property: 'data.crosstab' } }]);
 	});
 
 	/**
-	 * `Get Aggregates` is the one payload whose sibling is not derivable.
-	 * `unresolved_question_ids` is what tells "this question has no answers"
-	 * apart from "you asked for a question the published survey does not have",
-	 * and the API's contract says in as many words: *"Check this before reading
-	 * a missing question as 'no answers'."* A `rootProperty: 'data.aggregates'`
-	 * dropped exactly that key.
+	 * Both analytics reads hand on the API's `data` whole. `unresolved_question_ids`
+	 * beside `aggregates` is what tells "this question has no answers" apart from
+	 * "you asked for a question the published survey does not have", and the
+	 * API's contract says in as many words: *"Check this before reading a missing
+	 * question as 'no answers'."* A narrower root dropped exactly that key.
 	 */
-	it('keeps the aggregates envelope intact instead of narrowing past it', async () => {
-		const postReceive = findOperation(properties, 'response', 'getAggregates').routing?.output
-			?.postReceive;
-
-		expect(postReceive?.[0]).toEqual({
-			type: 'rootProperty',
-			properties: { property: 'data' },
-		});
-
-		const flatten = postReceive?.[1] as PostReceiveAction;
-		const items = await flatten.call(
-			parameterContext({}) as never,
-			[
-				{
-					json: {
-						aggregates: { totalFiltered: 3, questions: [] },
-						unresolved_question_ids: ['q_nope'],
-					},
-				},
-			] as never,
-			{} as never,
-		);
-
-		// The two keys the item has always carried stay where a shipped workflow
-		// reads them, and the field the contract tells callers to check arrives
-		// next to them rather than being thrown away.
-		expect(items[0].json).toEqual({
-			totalFiltered: 3,
-			questions: [],
-			unresolved_question_ids: ['q_nope'],
-		});
-	});
-
-	it('leaves an aggregates payload without the sibling exactly as it was', async () => {
-		const flatten = findOperation(properties, 'response', 'getAggregates').routing?.output
-			?.postReceive?.[1] as PostReceiveAction;
-
-		const items = await flatten.call(
-			parameterContext({}) as never,
-			[{ json: { aggregates: { totalFiltered: 1, questions: [{ questionId: 'q1' }] } } }] as never,
-			{} as never,
-		);
-
-		expect(items[0].json).toEqual({ totalFiltered: 1, questions: [{ questionId: 'q1' }] });
+	it.each(['getAggregates', 'getCrosstab'])('passes the %s payload through as the API answers it', (operation) => {
+		expect(outputActions(findOperation(properties, 'response', operation))).toEqual([
+			{ type: 'rootProperty', properties: { property: 'data' } },
+		]);
 	});
 
 	it('maps the crosstab questions onto the documented query parameters', () => {
 		expect(sendMapping({ resource: 'response', operation: 'getCrosstab' })).toEqual([
-			{ name: 'questionX', type: 'query', property: 'question_x' },
-			{ name: 'questionY', type: 'query', property: 'question_y' },
+			{ name: 'rowQuestionId', type: 'query', property: 'row_question_id' },
+			{ name: 'columnQuestionId', type: 'query', property: 'column_question_id' },
 		]);
 	});
 
@@ -620,7 +577,7 @@ describe('response routing', () => {
 
 /**
  * `date_from`, `date_to` and `include_incomplete_participations` narrow the
- * ranked view a `row_no` is resolved against, and the API forwards them on
+ * ranked view a `row_number` is resolved against, and the API forwards them on
  * `mode: "rows"` alone.
  *
  * The node used to offer all three under **All Responses** — the one mode that
@@ -630,7 +587,7 @@ describe('response routing', () => {
  * — and to offer none of them under **Selected Rows**, the mode whose ranks are
  * meaningless without them. Measured before the move: a Get Many carrying
  * `Date To` listed `resp_vwbniUynf31lFXJd-oQKKw` as row 1, the delete node
- * fed that `row_no` answered `200 deleted_count: 1`, and the participation it
+ * fed that `row_number` answered `200 deleted_count: 1`, and the participation it
  * removed was `resp_L4KD_WkMgK44GcdBJ6cAOA` — the newest response in the
  * survey, which the filter had excluded from the list.
  *
@@ -656,7 +613,7 @@ describe('response:delete narrowing filters', () => {
 	it('offers the three filters on Selected Rows, routed to the delete body', () => {
 		expect(
 			collectionSendMapping(
-				{ resource: 'response', operation: 'delete', deleteMode: 'rows' },
+				{ resource: 'response', operation: 'delete', selection: 'rows' },
 				'deleteOptions',
 			),
 		).toEqual([
@@ -679,8 +636,8 @@ describe('response:delete narrowing filters', () => {
 	 * the node builds those two in a preSend that returns early outside its own
 	 * mode, which `response-delete.test.ts` covers.
 	 */
-	it.each(['all', 'ids'])('routes no narrowing filter on a %s delete', (deleteMode) => {
-		const parameters = { resource: 'response', operation: 'delete', deleteMode };
+	it.each(['all', 'ids'])('routes no narrowing filter on a %s delete', (selection) => {
+		const parameters = { resource: 'response', operation: 'delete', selection };
 		const routed = visibleFields(properties, parameters).flatMap((field) => [
 			field.routing?.send?.property,
 			...((field.options ?? []) as INodeProperties[]).map(
@@ -702,31 +659,18 @@ describe('response:delete narrowing filters', () => {
 	 * therefore has to live outside the collection, which is what this pins.
 	 */
 	it('warns about the rank-to-filter match without the collection being opened', () => {
-		const visible = (deleteMode: string) =>
-			visibleFields(properties, { resource: 'response', operation: 'delete', deleteMode });
+		const visible = (selection: string) =>
+			visibleFields(properties, { resource: 'response', operation: 'delete', selection });
 		const notice = visible('rows').find((field) => field.type === 'notice');
 
 		expect(notice?.name).toBe('rowNumbersFilterNotice');
 		expect(notice?.displayName).toMatch(/filtered set/i);
 		// The alternative selector, named where the hazard is described: it is
 		// the only one immune to the mismatch, and the row that carries the
-		// `row_no` carries the `response_id` too.
+		// `row_number` carries the `response_id` too.
 		expect(notice?.displayName).toMatch(/response_id/);
 		expect(visible('all').filter((field) => field.type === 'notice')).toEqual([]);
 		expect(visible('ids').filter((field) => field.type === 'notice')).toEqual([]);
-	});
-
-	it('keeps the delete-all confirmation on All Responses alone', () => {
-		const shows = (deleteMode: string) =>
-			visibleFields(properties, {
-				resource: 'response',
-				operation: 'delete',
-				deleteMode,
-			}).some((field) => field.name === 'confirmDeleteAll');
-
-		expect(shows('all')).toBe(true);
-		expect(shows('rows')).toBe(false);
-		expect(shows('ids')).toBe(false);
 	});
 });
 
@@ -781,8 +725,8 @@ describe('parseJsonIntoBody', () => {
 	it('takes a value an expression already parsed for it', async () => {
 		// A whole-value expression hands over the resolved object, not its text.
 		const context = parameterContext(
-			{ settings: { show_progress: false } },
-			{ settings: '={{ { show_progress: false } }}' },
+			{ settings: { general: { auto_advance: false } } },
+			{ settings: '={{ { general: { auto_advance: false } } }}' },
 		);
 
 		const options = await parseJsonIntoBody('settings', 'settings', 'Settings', 'object').call(
@@ -790,7 +734,7 @@ describe('parseJsonIntoBody', () => {
 			{ body: { mode: 'manual' } } as never,
 		);
 
-		expect(options.body).toEqual({ mode: 'manual', settings: { show_progress: false } });
+		expect(options.body).toEqual({ mode: 'manual', settings: { general: { auto_advance: false } } });
 	});
 
 	it('names the field, not the expression, when the expression produced nothing', async () => {
@@ -847,7 +791,7 @@ describe('parseJsonIntoBody', () => {
 
 	it('still accepts the container shape each field declares', async () => {
 		const asObject = await parseJsonIntoBody('settings', 'settings', 'Settings', 'object').call(
-			{ getNodeParameter: () => '{"show_progress":true}', getNode: () => ({}) } as never,
+			{ getNodeParameter: () => '{"general":{"auto_advance":true}}', getNode: () => ({}) } as never,
 			{ body: {} } as never,
 		);
 		const asArray = await parseJsonIntoBody(
@@ -860,7 +804,7 @@ describe('parseJsonIntoBody', () => {
 			{ body: {} } as never,
 		);
 
-		expect(asObject.body).toEqual({ settings: { show_progress: true } });
+		expect(asObject.body).toEqual({ settings: { general: { auto_advance: true } } });
 		expect(asArray.body).toEqual({ logic_rule_operations: [{ op: 'delete', rule_id: 'r1' }] });
 	});
 
@@ -933,12 +877,13 @@ describe('parseJsonIntoBody', () => {
 	});
 
 	/**
-	 * The node never puts an empty section on the wire, whichever field it is.
+	 * Mutating body fields never put an empty section on the wire. Read-only
+	 * analytics query filters explicitly accept an empty array (no filters).
 	 * Pinned across every structured field rather than the two probed above, so
 	 * a field added later inherits the rule instead of quietly reopening the
 	 * hole.
 	 */
-	it('sends no empty container from any structured field of the node', async () => {
+	it('rejects empty structured writes while allowing the empty analytics query filter', async () => {
 		const jsonFields = properties
 			.flatMap((property) =>
 				property.type === 'collection'
@@ -955,6 +900,11 @@ describe('parseJsonIntoBody', () => {
 				const preSend = (field.routing?.send?.preSend ?? []) as PreSendAction[];
 
 				for (const hook of preSend) {
+					if (field.name === 'analyticsAnswerFilters' && empty === '[]') {
+						const result = await hook.call(context as never, { body: { mode: 'manual' } } as never);
+						expect(result).toEqual({ body: { mode: 'manual' }, qs: { answer_filters: '[]' } });
+						continue;
+					}
 					await expect(
 						hook.call(context as never, { body: { mode: 'manual' } } as never),
 						`${field.name} accepted the empty container ${empty}`,
@@ -993,9 +943,9 @@ describe('parseJsonIntoBody', () => {
 	});
 });
 
-describe('rejectAscendingWithIncomplete', () => {
+describe('rejectIncompatibleListOptions', () => {
 	const run = async (parameters: Record<string, unknown>) =>
-		await rejectAscendingWithIncomplete.call(
+		await rejectIncompatibleListOptions.call(
 			parameterContext(parameters) as never,
 			{
 				qs: {},
@@ -1017,6 +967,18 @@ describe('rejectAscendingWithIncomplete', () => {
 			run({ 'options.order': 'desc', 'options.includeIncompleteParticipations': true }),
 		).resolves.toEqual({ qs: {} });
 		await expect(run({})).resolves.toEqual({ qs: {} });
+	});
+
+	it.each(['score', 'passed'])('refuses Sort By %s with incomplete participations', async (sortBy) => {
+		await expect(
+			run({ 'options.sortBy': sortBy, 'options.includeIncompleteParticipations': true }),
+		).rejects.toThrow(/"Sort By" cannot be combined/);
+		await expect(
+			run({ 'options.sortBy': sortBy, 'options.includeIncompleteParticipations': false }),
+		).resolves.toEqual({ qs: {} });
+		await expect(
+			run({ 'options.sortBy': '', 'options.includeIncompleteParticipations': true }),
+		).resolves.toEqual({ qs: {} });
 	});
 });
 
@@ -1040,8 +1002,8 @@ describe('getOffsetPaginator', () => {
 
 	it('follows has_more until the API reports the last page', async () => {
 		const { context, seen, makeRoutingRequest } = paginationContext(true, [
-			{ ok: true, data: { responses: [{ row_no: 1 }, { row_no: 2 }], has_more: true } },
-			{ ok: true, data: { responses: [{ row_no: 3 }], has_more: false } },
+			{ ok: true, data: { responses: [{ row_number: 1 }, { row_number: 2 }], has_more: true } },
+			{ ok: true, data: { responses: [{ row_number: 3 }], has_more: false } },
 		]);
 
 		const items = await getOffsetPaginator({ itemsProperty: 'responses', pageSize: 100 }).call(
@@ -1049,7 +1011,7 @@ describe('getOffsetPaginator', () => {
 			{ options: { qs: {} } } as never,
 		);
 
-		expect(items.map((item) => item.json)).toEqual([{ row_no: 1 }, { row_no: 2 }, { row_no: 3 }]);
+		expect(items.map((item) => item.json)).toEqual([{ row_number: 1 }, { row_number: 2 }, { row_number: 3 }]);
 		expect(makeRoutingRequest).toHaveBeenCalledTimes(2);
 		expect(seen).toEqual([
 			{ offset: 0, limit: 100 },
@@ -1059,8 +1021,8 @@ describe('getOffsetPaginator', () => {
 
 	it('follows the reported total when the payload has no has_more', async () => {
 		const { context, makeRoutingRequest } = paginationContext(true, [
-			{ ok: true, data: { surveys: [{ id: 'a' }, { id: 'b' }], total: 3 } },
-			{ ok: true, data: { surveys: [{ id: 'c' }], total: 3 } },
+			{ ok: true, data: { surveys: [{ id: 'a' }, { id: 'b' }], total_count: 3 } },
+			{ ok: true, data: { surveys: [{ id: 'c' }], total_count: 3 } },
 		]);
 
 		const items = await getOffsetPaginator({ itemsProperty: 'surveys', pageSize: 2 }).call(
@@ -1074,7 +1036,7 @@ describe('getOffsetPaginator', () => {
 
 	it('makes a single request and keeps the requested limit when Return All is off', async () => {
 		const { context, seen, makeRoutingRequest } = paginationContext(false, [
-			{ ok: true, data: { surveys: [{ id: 'a' }], total: 99 } },
+			{ ok: true, data: { surveys: [{ id: 'a' }], total_count: 99 } },
 		]);
 
 		const items = await getOffsetPaginator({ itemsProperty: 'surveys', pageSize: 100 }).call(
@@ -1089,7 +1051,7 @@ describe('getOffsetPaginator', () => {
 
 	it('stops on an empty page', async () => {
 		const { context, makeRoutingRequest } = paginationContext(true, [
-			{ ok: true, data: { surveys: [], total: 12 } },
+			{ ok: true, data: { surveys: [], total_count: 12 } },
 		]);
 
 		const items = await getOffsetPaginator({ itemsProperty: 'surveys', pageSize: 100 }).call(
@@ -1150,8 +1112,8 @@ describe('buildQuestionsIntoBody', () => {
 					question: 'Your name?',
 					required: true,
 					max: 5,
-					answerOptions: { entry: [{ label: 'stray' }] },
-					scaleLabelMin: 'Not at all',
+					options: { entry: [{ label: 'stray' }] },
+					scaleLabels: { min: 'Not at all' },
 				},
 			]),
 		);
@@ -1167,7 +1129,7 @@ describe('buildQuestionsIntoBody', () => {
 				{
 					type: 'single-choice',
 					question: 'Which channel?',
-					answerOptions: { entry: [{ label: 'Email' }, { label: ' Phone ' }, { label: '  ' }] },
+					options: { entry: [{ label: 'Email' }, { label: ' Phone ' }, { label: '  ' }] },
 					allowOther: true,
 					randomizeOptions: true,
 				},
@@ -1208,8 +1170,7 @@ describe('buildQuestionsIntoBody', () => {
 					type: 'scale',
 					question: 'Confidence?',
 					max: 10,
-					scaleLabelMin: 'Low',
-					scaleLabelMax: 'High',
+					scaleLabels: { min: 'Low', max: 'High' },
 				},
 			]),
 		);
@@ -1232,7 +1193,7 @@ describe('buildQuestionsIntoBody', () => {
 					type: 'text-rating',
 					question: 'Rate the support',
 					matrixColumns: { entry: [{ label: 'Poor' }, { label: 'Great' }] },
-					answerOptions: { entry: [{ label: 'ignored' }] },
+					options: { entry: [{ label: 'ignored' }] },
 				},
 			]),
 		);
@@ -1246,7 +1207,7 @@ describe('buildQuestionsIntoBody', () => {
 		await expect(
 			call(
 				builderContext([
-					{ type: 'dropdown', question: 'Team?', answerOptions: { entry: [{ label: 'Sales' }] } },
+					{ type: 'dropdown', question: 'Team?', options: { entry: [{ label: 'Sales' }] } },
 				]),
 			),
 		).rejects.toThrow(/Question 1 \(Dropdown\).*two answer options/);
@@ -1323,70 +1284,6 @@ describe('buildQuestionsIntoBody', () => {
 	});
 });
 
-describe('setAiTitleIntoBody', () => {
-	function aiTitleField(): INodeProperties {
-		const field = visibleFields(properties, {
-			resource: 'survey',
-			operation: 'create',
-			mode: 'ai',
-		}).find((candidate) => candidate.name === 'title');
-
-		if (field === undefined) {
-			throw new Error('No Title field is visible for survey:create in AI mode');
-		}
-
-		return field;
-	}
-
-	it('routes the AI-mode title through a preSend, not a dotted body property', () => {
-		// n8n assembles the body with lodash `set`, which materialises the parent
-		// before it assigns — so `property: 'metadata.title'` shipped
-		// `metadata: {}` on every AI create that left the title empty.
-		const send = aiTitleField().routing?.send;
-
-		expect(send?.property).toBeUndefined();
-		expect(send?.value).toBeUndefined();
-		expect(send?.preSend).toEqual([setAiTitleIntoBody]);
-	});
-
-	it('leaves metadata off the request entirely when no title was given', async () => {
-		const options = await setAiTitleIntoBody.call(
-			parameterContext({ title: '   ' }) as never,
-			{
-				body: { mode: 'ai', ai_prompt: 'Kundenzufriedenheit' },
-			} as never,
-		);
-
-		expect(options.body).toEqual({ mode: 'ai', ai_prompt: 'Kundenzufriedenheit' });
-		expect(options.body).not.toHaveProperty('metadata');
-	});
-
-	it('puts a given title on metadata.title', async () => {
-		const options = await setAiTitleIntoBody.call(
-			parameterContext({ title: '  AI Titel  ' }) as never,
-			{ body: { mode: 'ai', ai_prompt: 'Kundenzufriedenheit' } } as never,
-		);
-
-		expect(options.body).toEqual({
-			mode: 'ai',
-			ai_prompt: 'Kundenzufriedenheit',
-			metadata: { title: 'AI Titel' },
-		});
-	});
-
-	it('joins a metadata object another field already put on the body', async () => {
-		const options = await setAiTitleIntoBody.call(
-			parameterContext({ title: 'AI Titel' }) as never,
-			{ body: { mode: 'ai', metadata: { description: 'nur Beschreibung' } } } as never,
-		);
-
-		expect(options.body).toEqual({
-			mode: 'ai',
-			metadata: { description: 'nur Beschreibung', title: 'AI Titel' },
-		});
-	});
-});
-
 /**
  * The sections whose keys are a fixed list — `settings`, `welcome_page`,
  * `end_page` — were JSON fields until they became collections, and
@@ -1404,14 +1301,14 @@ describe('section collections', () => {
 		{
 			path: 'updateFields.settings',
 			property: 'settings',
-			added: { showProgress: false, masterLocale: 'de-DE' },
-			expected: { show_progress: false, master_locale: 'de-DE' },
+			added: { general: { autoAdvance: false }, language: { masterLocale: 'de-DE' } },
+			expected: { general: { auto_advance: false }, language: { master_locale: 'de-DE' } },
 		},
 		{
 			path: 'updateFields.endPage',
 			property: 'end_page',
-			added: { showButton: true, buttonText: 'Zur Website' },
-			expected: { show_button: true, button_text: 'Zur Website' },
+			added: { title: 'Danke', settings: { showTitle: false, customButtonText: 'Zur Website' } },
+			expected: { title: 'Danke', settings: { show_title: false, custom_button_text: 'Zur Website' } },
 		},
 		{
 			path: 'additionalFields.welcomePage',
@@ -1435,10 +1332,23 @@ describe('section collections', () => {
 		) => Promise<{ body: Record<string, unknown> }>;
 	};
 
+	// The section's value at its path; a card inside it is read at its own path.
 	const run = async (path: string, collected: Record<string, unknown>) =>
-		preSendFor(path).call({ getNodeParameter: () => collected } as never, {
-			body: { mode: 'manual' },
-		});
+		preSendFor(path).call(
+			{
+				getNodeParameter: (name: string, fallback?: unknown) =>
+					name === path
+						? collected
+						: (name
+								.slice(path.length + 1)
+								.split('.')
+								.reduce<unknown>(
+									(value, key) => (value as Record<string, unknown> | undefined)?.[key],
+									collected,
+								) ?? fallback),
+			} as never,
+			{ body: { mode: 'manual' } },
+		);
 
 	for (const { path, property, added, expected } of SECTIONS) {
 		it(`puts ${path} on the body as "${property}", in the API's spelling`, async () => {
@@ -1465,16 +1375,16 @@ describe('section collections', () => {
 		// The distinction that cannot be got wrong: a patch saying `false` turns a
 		// setting off, and a field the author never added must not become one.
 		const options = await run('updateFields.settings', {
-			hideBranding: false,
-			showProgress: '',
+			language: { multiLanguageEnabled: false },
+			general: { title: '' },
 		});
 
-		expect(options.body).toEqual({ mode: 'manual', settings: { hide_branding: false } });
+		expect(options.body).toEqual({ mode: 'manual', settings: { language: { multi_language_enabled: false } } });
 	});
 
 	it('keeps an empty language list, which is also an answer', async () => {
-		const options = await run('updateFields.settings', { additionalLocales: [] });
+		const options = await run('updateFields.settings', { language: { additionalLocales: [] } });
 
-		expect(options.body).toEqual({ mode: 'manual', settings: { additional_locales: [] } });
+		expect(options.body).toEqual({ mode: 'manual', settings: { language: { additional_locales: [] } } });
 	});
 });

@@ -3,19 +3,18 @@ import type { IHttpRequestOptions, INodePropertyOptions } from 'n8n-workflow';
 
 import { EmpirioAi } from '../nodes/EmpirioAi/EmpirioAi.node';
 import {
-	requireDeleteAllConfirmation,
 	setDeleteResponseIds,
 	setDeleteRowNumbers,
 	setIdempotencyKey,
 } from '../nodes/EmpirioAi/GenericFunctions';
-import { createMockContext, findOperation, resolveRequest, visibleFields } from './helpers';
+import { createMockContext, findOperation, outputActions, resolveRequest, visibleFields } from './helpers';
 
 /**
- * `response:delete` is the only operation in the node that destroys data, and
- * the node is exposed to n8n AI agents (`usableAsTool: true`). Both guards below
- * exist because of that combination, so both are pinned here: a `mode: "all"`
- * request without the node-level confirmation must never reach the API, and a
- * row list must arrive as integers rather than the string the field holds.
+ * `response:delete` is the only operation in the node that destroys data. It
+ * carries no confirmation toggle any more — an automation runs unattended and
+ * its author answers for what it deletes — so what is pinned here is that the
+ * selectors still cannot be routed past: a row list must arrive as integers,
+ * and a mode the dropdown never offered must be refused rather than ignored.
  */
 
 const SURVEY_ID = '3f8d4b21-7a95-4c6e-89b1-2d5e7f1c9a34';
@@ -39,26 +38,23 @@ describe('response:delete routing', () => {
 		});
 	});
 
-	it('runs the confirmation guard before anything else', () => {
+	it('runs the selector parsers before the idempotency key', () => {
 		const preSend = findOperation(properties, 'response', 'delete').routing?.send?.preSend;
 
 		expect(preSend).toEqual([
-			requireDeleteAllConfirmation,
 			setDeleteResponseIds,
 			setDeleteRowNumbers,
 			setIdempotencyKey,
 		]);
 	});
 
-	it('offers the row list only for mode rows, and the confirmation only for mode all', () => {
-		const names = (deleteMode: string) =>
-			visibleFields(properties, { resource: 'response', operation: 'delete', deleteMode }).map(
+	it('offers the row list only for mode rows', () => {
+		const names = (selection: string) =>
+			visibleFields(properties, { resource: 'response', operation: 'delete', selection }).map(
 				(field) => field.name,
 			);
 
 		expect(names('rows')).toContain('rowNumbers');
-		expect(names('rows')).not.toContain('confirmDeleteAll');
-		expect(names('all')).toContain('confirmDeleteAll');
 		expect(names('all')).not.toContain('rowNumbers');
 	});
 
@@ -70,8 +66,7 @@ describe('response:delete routing', () => {
 	 * `Get Aggregates` used to do to `unresolved_question_ids`.
 	 */
 	it('unwraps only the envelope, so the id report reaches the item', async () => {
-		const postReceive = findOperation(properties, 'response', 'delete').routing?.output
-			?.postReceive;
+		const postReceive = outputActions(findOperation(properties, 'response', 'delete'));
 
 		expect(postReceive).toEqual([{ type: 'rootProperty', properties: { property: 'data' } }]);
 	});
@@ -89,7 +84,7 @@ describe('response:delete routing', () => {
  */
 describe('response:delete — mode ids', () => {
 	it('offers the id selector next to the two existing ones', () => {
-		const field = properties.find((candidate) => candidate.name === 'deleteMode');
+		const field = properties.find((candidate) => candidate.name === 'selection');
 		const values = ((field?.options ?? []) as INodePropertyOptions[]).map(
 			(option) => option.value,
 		);
@@ -102,27 +97,26 @@ describe('response:delete — mode ids', () => {
 
 	/** `ids` is the safe default; row-based deletion is a deliberate opt-in. */
 	it('starts a node on the selector that cannot delete what it did not name', () => {
-		const field = properties.find((candidate) => candidate.name === 'deleteMode');
+		const field = properties.find((candidate) => candidate.name === 'selection');
 
 		expect(field?.default).toBe('ids');
 	});
 
 	it('shows the id list only for mode ids', () => {
-		const names = (deleteMode: string) =>
-			visibleFields(properties, { resource: 'response', operation: 'delete', deleteMode }).map(
+		const names = (selection: string) =>
+			visibleFields(properties, { resource: 'response', operation: 'delete', selection }).map(
 				(field) => field.name,
 			);
 
 		expect(names('ids')).toContain('responseIds');
 		expect(names('ids')).not.toContain('rowNumbers');
-		expect(names('ids')).not.toContain('confirmDeleteAll');
 		expect(names('rows')).not.toContain('responseIds');
 		expect(names('all')).not.toContain('responseIds');
 	});
 
 	it('turns the comma-separated field into the response_ids array', async () => {
 		const request = await runPreSend(setDeleteResponseIds, {
-			deleteMode: 'ids',
+			selection: 'ids',
 			responseIds: 'resp_wjTx0wZNwvjATA2vqQHpuA, part_jSh1yYC83FWbZ5by4cz4bg',
 		});
 
@@ -133,7 +127,7 @@ describe('response:delete — mode ids', () => {
 
 	it('accepts an array from an expression unchanged', async () => {
 		const request = await runPreSend(setDeleteResponseIds, {
-			deleteMode: 'ids',
+			selection: 'ids',
 			responseIds: ['resp_wjTx0wZNwvjATA2vqQHpuA'],
 		});
 
@@ -143,7 +137,7 @@ describe('response:delete — mode ids', () => {
 	it('keeps any body the routing table already built', async () => {
 		const request = await runPreSend(
 			setDeleteResponseIds,
-			{ deleteMode: 'ids', responseIds: 'resp_wjTx0wZNwvjATA2vqQHpuA' },
+			{ selection: 'ids', responseIds: 'resp_wjTx0wZNwvjATA2vqQHpuA' },
 			{ url: '', body: { mode: 'ids' } },
 		);
 
@@ -157,11 +151,11 @@ describe('response:delete — mode ids', () => {
 	// invite, and the API's own refusal names a regex rather than the field.
 	it('refuses a value that is not a response ID, naming it', async () => {
 		await expect(
-			runPreSend(setDeleteResponseIds, { deleteMode: 'ids', responseIds: '3, 7' }),
+			runPreSend(setDeleteResponseIds, { selection: 'ids', responseIds: '3, 7' }),
 		).rejects.toThrow(/"3"/);
 		await expect(
 			runPreSend(setDeleteResponseIds, {
-				deleteMode: 'ids',
+				selection: 'ids',
 				responseIds: 'resp_tooshort',
 			}),
 		).rejects.toThrow(/resp_tooshort/);
@@ -169,7 +163,7 @@ describe('response:delete — mode ids', () => {
 
 	it('refuses an empty list rather than sending one', async () => {
 		await expect(
-			runPreSend(setDeleteResponseIds, { deleteMode: 'ids', responseIds: '  ' }),
+			runPreSend(setDeleteResponseIds, { selection: 'ids', responseIds: '  ' }),
 		).rejects.toThrow(/at least one response/i);
 	});
 
@@ -180,14 +174,14 @@ describe('response:delete — mode ids', () => {
 		).join(',');
 
 		await expect(
-			runPreSend(setDeleteResponseIds, { deleteMode: 'ids', responseIds: tooMany }),
+			runPreSend(setDeleteResponseIds, { selection: 'ids', responseIds: tooMany }),
 		).rejects.toThrow(/at most 1000/);
 	});
 
 	it('leaves the body alone for the other two modes', async () => {
-		for (const deleteMode of ['rows', 'all']) {
+		for (const selection of ['rows', 'all']) {
 			const request = await runPreSend(setDeleteResponseIds, {
-				deleteMode,
+				selection,
 				responseIds: 'resp_wjTx0wZNwvjATA2vqQHpuA',
 			});
 
@@ -195,14 +189,11 @@ describe('response:delete — mode ids', () => {
 		}
 	});
 
-	// The three guards are each written as "not my mode, pass on", so every one
-	// of them has to recognise the third value or the mode routes past all three.
-	it('does not send row numbers or demand a confirmation in id mode', async () => {
+	// Both parsers are written as "not my mode, pass on", so each one has to
+	// recognise the third value or the mode routes past both.
+	it('does not send row numbers in id mode', async () => {
 		await expect(
-			runPreSend(setDeleteRowNumbers, { deleteMode: 'ids', rowNumbers: '3' }),
-		).resolves.toEqual({ url: '' });
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'ids' }),
+			runPreSend(setDeleteRowNumbers, { selection: 'ids', rowNumbers: '3' }),
 		).resolves.toEqual({ url: '' });
 	});
 
@@ -212,7 +203,7 @@ describe('response:delete — mode ids', () => {
 	 * why the other does not.
 	 */
 	it('says in the field text which selector is safe to retry and why', () => {
-		const field = properties.find((candidate) => candidate.name === 'deleteMode');
+		const field = properties.find((candidate) => candidate.name === 'selection');
 		const options = (field?.options ?? []) as INodePropertyOptions[];
 		const ids = options.find((option) => option.value === 'ids');
 		const rows = options.find((option) => option.value === 'rows');
@@ -227,40 +218,29 @@ describe('response:delete — mode ids', () => {
 
 describe('delete mode', () => {
 	/**
-	 * All three guards are written as "not my mode, pass on": the confirmation
-	 * looks only at `all`, the row parser only at `rows`, the id parser only at
-	 * `ids`. That is safe exactly as long as there is no fourth value — and an
+	 * Both parsers are written as "not my mode, pass on": the row parser
+	 * looks only at `rows`, the id parser only at `ids`. That is safe exactly
+	 * as long as there is no fourth value — and an
 	 * expression on the dropdown produces one. `Delete Mode` set to an
 	 * expression that resolved to nothing put `{"mode": null}` on the wire past
 	 * every guard that existed then. The API refused the request, so nothing was
 	 * destroyed; the point is that no safeguard was consulted on the way there.
 	 */
-	it('refuses a mode the dropdown does not offer, in all three guards', async () => {
+	it('refuses a mode the dropdown does not offer, in both parsers', async () => {
 		for (const mode of [null, undefined, '', 'ALL', 'everything', 0, true]) {
 			await expect(
-				runPreSend(requireDeleteAllConfirmation, { deleteMode: mode, confirmDeleteAll: false }),
-				`confirmation guard accepted ${String(mode)}`,
-			).rejects.toThrow(/Delete Mode/);
-
-			await expect(
-				runPreSend(setDeleteRowNumbers, { deleteMode: mode, rowNumbers: '3' }),
+				runPreSend(setDeleteRowNumbers, { selection: mode, rowNumbers: '3' }),
 				`row parser accepted ${String(mode)}`,
 			).rejects.toThrow(/Delete Mode/);
 
 			await expect(
 				runPreSend(setDeleteResponseIds, {
-					deleteMode: mode,
+					selection: mode,
 					responseIds: 'resp_wjTx0wZNwvjATA2vqQHpuA',
 				}),
 				`id parser accepted ${String(mode)}`,
 			).rejects.toThrow(/Delete Mode/);
 		}
-	});
-
-	it('refuses it even when the delete-all confirmation is on', async () => {
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: null, confirmDeleteAll: true }),
-		).rejects.toThrow(/Delete Mode/);
 	});
 
 	it('offers no expression editor, which is a guard-rail and not an access control', () => {
@@ -270,105 +250,19 @@ describe('delete mode', () => {
 		// into as an expression; it does not stop the field being published to a
 		// model. A workflow whose stored parameters already hold `$fromAI(...)` —
 		// imported, hand-written, or built through the API — still lists
-		// `deleteMode` in the tool schema, and a `tools/call` naming it was
+		// `selection` in the tool schema, and a `tools/call` naming it was
 		// measured putting a real delete on the wire. The runtime guard above is
 		// the safeguard; this only keeps the mode from being computed.
-		const field = properties.find((candidate) => candidate.name === 'deleteMode');
+		const field = properties.find((candidate) => candidate.name === 'selection');
 
 		expect(field?.noDataExpression).toBe(true);
-	});
-});
-
-describe('delete-all confirmation', () => {
-	it('refuses mode all while the confirmation is off', async () => {
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'all', confirmDeleteAll: false }),
-		).rejects.toThrow(/Confirm Delete All/);
-	});
-
-	it('refuses mode all when the confirmation is absent entirely', async () => {
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'all' }),
-		).rejects.toThrow(/Confirm Delete All/);
-	});
-
-	it('allows mode all once confirmed', async () => {
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'all', confirmDeleteAll: true }),
-		).resolves.toBeDefined();
-	});
-
-	it('does not gate mode rows', async () => {
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'rows' }),
-		).resolves.toBeDefined();
-	});
-
-	/**
-	 * The guard used to be `getNodeParameter('confirmDeleteAll', false) as boolean`
-	 * followed by `if (!confirmed)`, and every value below is truthy, so every one
-	 * of them confirmed a delete of every response in the survey.
-	 *
-	 * `noDataExpression` on the field is why the first two are not exotic: n8n
-	 * hands a parameter that disallows expressions back *unevaluated*, so a
-	 * workflow that stored `={{ false }}` — the shape an author reaches for to
-	 * switch the toggle off from data — arrives here as the literal text. All of
-	 * these were measured on the wire as `DELETE …/responses {"mode":"all"}`.
-	 */
-	const NOT_A_TOGGLE = [
-		'={{ false }}',
-		'{{ false }}',
-		'={{ null }}',
-		'false',
-		'no',
-		'0',
-		'off',
-		'true',
-		0,
-		1,
-		[],
-		{},
-		'',
-	];
-
-	it.each(NOT_A_TOGGLE)('refuses %j, which is not a toggle at all', async (value) => {
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'all', confirmDeleteAll: value }),
-		).rejects.toThrow(/Confirm Delete All/);
-	});
-
-	it('names the value that arrived rather than only the toggle', async () => {
-		// The point of refusing here rather than reading for truthiness is that
-		// the author can see *what* the field produced. "no" and `false` are
-		// indistinguishable once either has been coerced.
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'all', confirmDeleteAll: 'no' }),
-		).rejects.toThrow(/"no"/);
-	});
-
-	it('takes only a real true, not a truthy one', async () => {
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'all', confirmDeleteAll: true }),
-		).resolves.toBeDefined();
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, { deleteMode: 'all', confirmDeleteAll: 'true' }),
-		).rejects.toThrow(/Confirm Delete All/);
-	});
-
-	it('still ignores a hostile confirmation in mode rows, where it is not displayed', async () => {
-		await expect(
-			runPreSend(requireDeleteAllConfirmation, {
-				deleteMode: 'rows',
-				confirmDeleteAll: '{{ false }}',
-			}),
-		).resolves.toBeDefined();
 	});
 });
 
 describe('row number parsing', () => {
 	it('turns the comma-separated field into integers', async () => {
 		const request = await runPreSend(setDeleteRowNumbers, {
-			deleteMode: 'rows',
+			selection: 'rows',
 			rowNumbers: '3, 7,12',
 		});
 
@@ -377,7 +271,7 @@ describe('row number parsing', () => {
 
 	it('accepts an array from an expression unchanged', async () => {
 		const request = await runPreSend(setDeleteRowNumbers, {
-			deleteMode: 'rows',
+			selection: 'rows',
 			rowNumbers: [4, 9],
 		});
 
@@ -387,7 +281,7 @@ describe('row number parsing', () => {
 	it('keeps any body the routing table already built', async () => {
 		const request = await runPreSend(
 			setDeleteRowNumbers,
-			{ deleteMode: 'rows', rowNumbers: '1' },
+			{ selection: 'rows', rowNumbers: '1' },
 			{ url: '', body: { mode: 'rows' } },
 		);
 
@@ -396,7 +290,7 @@ describe('row number parsing', () => {
 
 	it('rejects a non-numeric entry, naming it', async () => {
 		await expect(
-			runPreSend(setDeleteRowNumbers, { deleteMode: 'rows', rowNumbers: '3, seven' }),
+			runPreSend(setDeleteRowNumbers, { selection: 'rows', rowNumbers: '3, seven' }),
 		).rejects.toThrow(/seven/);
 	});
 
@@ -404,13 +298,13 @@ describe('row number parsing', () => {
 	// a mistake that the API would answer with a 400 and no useful explanation.
 	it('rejects a row number below one', async () => {
 		await expect(
-			runPreSend(setDeleteRowNumbers, { deleteMode: 'rows', rowNumbers: '0' }),
+			runPreSend(setDeleteRowNumbers, { selection: 'rows', rowNumbers: '0' }),
 		).rejects.toThrow(/row number/i);
 	});
 
 	it('rejects an empty list rather than sending one', async () => {
 		await expect(
-			runPreSend(setDeleteRowNumbers, { deleteMode: 'rows', rowNumbers: '  ' }),
+			runPreSend(setDeleteRowNumbers, { selection: 'rows', rowNumbers: '  ' }),
 		).rejects.toThrow(/at least one row number/);
 	});
 
@@ -418,13 +312,13 @@ describe('row number parsing', () => {
 		const tooMany = Array.from({ length: 1001 }, (_value, index) => index + 1).join(',');
 
 		await expect(
-			runPreSend(setDeleteRowNumbers, { deleteMode: 'rows', rowNumbers: tooMany }),
+			runPreSend(setDeleteRowNumbers, { selection: 'rows', rowNumbers: tooMany }),
 		).rejects.toThrow(/at most 1000/);
 	});
 
 	it('leaves the body alone for mode all', async () => {
 		const request = await runPreSend(setDeleteRowNumbers, {
-			deleteMode: 'all',
+			selection: 'all',
 			rowNumbers: '3, 7',
 		});
 

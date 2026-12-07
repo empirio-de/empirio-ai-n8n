@@ -34,7 +34,10 @@ export const answerOptionFields: INodeProperties[] = [
 		displayName: 'Question Name or ID',
 		name: 'questionId',
 		type: 'options',
-		typeOptions: { loadOptionsDependsOn: ['surveyId'], loadOptionsMethod: 'getOptionQuestions' },
+		typeOptions: {
+			loadOptionsDependsOn: ['surveyId.value'],
+			loadOptionsMethod: 'getOptionQuestions',
+		},
 		default: '',
 		required: true,
 		displayOptions: { show: { resource: ['answerOption'] } },
@@ -43,7 +46,7 @@ export const answerOptionFields: INodeProperties[] = [
 	},
 	{
 		displayName: 'Which List',
-		name: 'optionField',
+		name: 'field',
 		type: 'options',
 		default: 'options',
 		displayOptions: { show: { resource: ['answerOption'] } },
@@ -62,7 +65,7 @@ export const answerOptionFields: INodeProperties[] = [
 		typeOptions: {
 			// All three, so a changed question or list clears a now-invalid choice
 			// instead of leaving an id that belongs somewhere else.
-			loadOptionsDependsOn: ['surveyId', 'questionId', 'optionField'],
+			loadOptionsDependsOn: ['surveyId.value', 'questionId', 'field'],
 			loadOptionsMethod: 'getQuestionOptions',
 		},
 		default: '',
@@ -98,6 +101,6 @@ export const answerOptionFields: INodeProperties[] = [
 		default: '',
 		displayOptions: { show: { resource: ['answerOption'], operation: ['create', 'rename'] } },
 		description:
-			'Only for the two image question types: an HTTPS link to a PNG, JPEG or WebP that empirio.ai fetches and stores. Leave empty for every other type.',
+			'Only for the two image question types: an HTTPS link to a PNG, JPEG or WebP (at most 5 MiB, 6,000 pixels per side and 16 megapixels) that empirio.ai fetches and stores. Leave empty for every other type.',
 	},
 ];

@@ -1,0 +1,44 @@
+{
+  "answers": {
+    "q_zero": 0,
+    "q_false": false,
+    "q_null": null,
+    "q_multiple": ["Alpha", "Beta"],
+    "q_matrix": { "Quality": "Good" }
+  },
+  "cases": [
+    {
+      "name": "passed quiz",
+      "metadata": {
+        "survey_mode": "quiz",
+        "quiz_result": { "score": 8, "max_score": 10, "percentage": 80, "passed": true, "definition_version": 7 }
+      }
+    },
+    {
+      "name": "failed quiz with zero points",
+      "metadata": {
+        "survey_mode": "quiz",
+        "quiz_result": { "score": 0, "max_score": 10, "percentage": 0, "passed": false, "definition_version": 7 }
+      }
+    },
+    {
+      "name": "quiz without a pass mark",
+      "metadata": {
+        "survey_mode": "quiz",
+        "quiz_result": { "score": 4.5, "max_score": 10, "percentage": 45, "passed": null, "definition_version": 7 }
+      }
+    },
+    {
+      "name": "null quiz result",
+      "metadata": { "survey_mode": "quiz", "quiz_result": null }
+    },
+    {
+      "name": "quiz without a result",
+      "metadata": { "survey_mode": "quiz" }
+    },
+    {
+      "name": "ordinary survey",
+      "metadata": { "survey_mode": "survey" }
+    }
+  ]
+}

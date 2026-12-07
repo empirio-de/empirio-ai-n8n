@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	buildQuestionsIntoBody,
-	rejectAscendingWithIncomplete,
-	requireDeleteAllConfirmation,
+	rejectIncompatibleListOptions,
 	requireTitleInManualMode,
+	setDeleteRowNumbers,
 } from '../nodes/EmpirioAi/GenericFunctions';
 import { getOffsetPaginator } from '../nodes/EmpirioAi/Pagination';
 import { EmpirioAiTrigger } from '../nodes/EmpirioAiTrigger/EmpirioAiTrigger.node';
@@ -22,9 +22,9 @@ import { empirioApiRequest } from '../nodes/shared/transport';
  *   so a stored `={{ false }}` arrives as the truthy string `{{ false }}`;
  * - an AI tool call, which can put anything into a parameter the model fills in.
  *
- * The `Confirm Delete All` toggle is the case that made this a class rather than
- * a curiosity, and it is pinned in `response-delete.test.ts`. This file covers
- * every other guard in the package with the same hostile values, so the next one
+ * `Delete Mode` is the case that made this a class rather than a curiosity,
+ * and it is pinned in `response-delete.test.ts`. This file covers every other
+ * guard in the package with the same hostile values, so the next one
  * written as a cast fails here rather than on someone's data.
  */
 
@@ -45,7 +45,7 @@ const NOT_A_CHOICE = ['={{ "asc" }}', '{{ "asc" }}', 'ASC', 'ascending', '', 0, 
 
 describe('response:getAll — the ascending/incomplete pair', () => {
 	const run = async (parameters: Record<string, unknown>) =>
-		await rejectAscendingWithIncomplete.call(context(parameters) as never, { qs: {} } as never);
+		await rejectIncompatibleListOptions.call(context(parameters) as never, { qs: {} } as never);
 
 	it('still refuses the pair, and still allows either alone', async () => {
 		await expect(
@@ -91,7 +91,7 @@ describe('Return All', () => {
 			makeRoutingRequest: async () => {
 				calls += 1;
 				return [
-					{ json: { ok: true, data: { responses: [{ row_no: calls }], has_more: calls < 2 } } },
+					{ json: { ok: true, data: { responses: [{ row_number: calls }], has_more: calls < 2 } } },
 				];
 			},
 		};
@@ -118,8 +118,11 @@ describe('Return All', () => {
 });
 
 describe('survey:create — Mode', () => {
-	const run = async (parameters: Record<string, unknown>) =>
-		await requireTitleInManualMode.call(context(parameters) as never, { url: '' } as never);
+	const run = async ({ title, ...parameters }: Record<string, unknown>) =>
+		await requireTitleInManualMode.call(
+			context({ ...parameters, 'additionalFields.settings.general.title': title }) as never,
+			{ url: '' } as never,
+		);
 
 	it('still requires a title in manual mode and still skips the check in AI mode', async () => {
 		await expect(run({ mode: 'manual', title: '' })).rejects.toThrow(/needs a title/);
@@ -164,8 +167,10 @@ describe('survey:create — Questions input', () => {
 });
 
 describe('describeValue is what every refusal uses', () => {
-	const run = async (deleteMode: unknown) =>
-		await requireDeleteAllConfirmation.call(context({ deleteMode }) as never, { url: '' } as never);
+	const run = async (selection: unknown) =>
+		await setDeleteRowNumbers.call(context({ selection, rowNumbers: '3' }) as never, {
+			url: '',
+		} as never);
 
 	/**
 	 * `readDeleteMode` printed `String(raw)`, which produced the

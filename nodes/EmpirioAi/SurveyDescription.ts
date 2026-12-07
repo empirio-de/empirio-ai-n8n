@@ -1,42 +1,180 @@
-import type { INodeProperties } from 'n8n-workflow';
+import { surveyModeFields, surveyModeOperation } from './SurveyModeDescription';
+import type { INodeProperties, INodePropertyOptions } from 'n8n-workflow';
 
-import {
-	buildQuestionsIntoBody,
-	parseJsonIntoBody,
-	requireSurveyId,
-	requireTitleInManualMode,
-	setAiTitleIntoBody,
-	setCreateLogoIntoBody,
-	setLogoUrlIntoBody,
-	setScheduleIntoBody,
-	setSectionIntoBody,
-	setIdempotencyKey,
-} from './GenericFunctions';
-import { masterLocaleOptions, supportedLocaleOptions } from './LocaleOptions';
+import { analyticsOptions } from './AnalyticsFilters';
+import { answerFiltersField, setAnswerFiltersIntoQuery } from './AnswerFilters';
+import { requireSurveyId, requireTitleInManualMode, setIdempotencyKey } from './GenericFunctions';
+import { setMoveDestinationIntoBody } from './Organization';
 import { getOffsetPaginator } from './Pagination';
-import { questionEntryFields } from './QuestionBuilder';
+import { responseFiltersField } from './ResponseMetadata';
+import { surveyCreateFields } from './SurveyCreateFields';
 import { surveyLocator } from './SurveyLocator';
-import { updateBuilderFields, buildUpdateIntoBody } from './UpdateBuilder';
+import { surveyUpdateFields } from './SurveyUpdateFields';
+import { buildUpdateIntoBody, updateBuilderFields } from './UpdateBuilder';
 
 /** Every successful REST v1 payload sits under `data`. */
 const unwrapData: NonNullable<INodeProperties['routing']>['output'] = {
 	postReceive: [{ type: 'rootProperty', properties: { property: 'data' } }],
 };
 
-const templateOptions = [
-	{ name: 'Amber', value: 'amber' },
-	{ name: 'Aurora', value: 'aurora' },
-	{ name: 'Cosmos', value: 'cosmos' },
-	{ name: 'Eclipse', value: 'eclipse' },
-	{ name: 'Forest', value: 'forest' },
-	{ name: 'Modern', value: 'modern' },
-	{ name: 'Nebula', value: 'nebula' },
-	{ name: 'Standard', value: 'standard' },
-];
+const show = (operation: string[]) => ({ show: { resource: ['survey'], operation } });
 
-const displayModeOptions = [
-	{ name: 'All Questions on One Page', value: 'all' },
-	{ name: 'One Question Per Page', value: 'single' },
+const surveyOperationOptions: INodePropertyOptions[] = [
+	surveyModeOperation,
+	{
+		name: 'Create',
+		value: 'create',
+		action: 'Create survey',
+		description: 'Create a new survey draft',
+		routing: {
+			request: { method: 'POST', url: '/surveys' },
+			// Validate before setIdempotencyKey so a rejected run doesn't burn a key.
+			send: { preSend: [requireTitleInManualMode, setIdempotencyKey] },
+			output: unwrapData,
+		},
+	},
+	{
+		name: 'Delete',
+		value: 'delete',
+		action: 'Delete survey',
+		description:
+			'Delete a survey and its responses — takes effect immediately and cannot be undone',
+		routing: {
+			request: { method: 'DELETE', url: '=/surveys/{{$parameter.surveyId}}' },
+			send: { preSend: [setIdempotencyKey] },
+			output: {
+				postReceive: [{ type: 'set', properties: { value: '={{ { "deleted": true } }}' } }],
+			},
+		},
+	},
+	{
+		name: 'Duplicate',
+		value: 'duplicate',
+		action: 'Duplicate survey',
+		description: 'Copy a survey into a new unpublished draft',
+		routing: {
+			request: { method: 'POST', url: '=/surveys/{{$parameter.surveyId}}/duplicate' },
+			send: { preSend: [setIdempotencyKey] },
+			output: unwrapData,
+		},
+	},
+	{
+		name: 'Get',
+		value: 'get',
+		action: 'Get survey',
+		description:
+			'Retrieve draft and published definitions plus participation/preview links. Owners also receive current live-room admission and, with responses scope, results/presentation links and access codes. Reads create no links or room codes. plan_gate.status reports whether publishing is clear, blocked, or unresolved. Pending translation text may be a master-locale placeholder.',
+		routing: {
+			request: { method: 'GET', url: '=/surveys/{{$parameter.surveyId}}' },
+			output: unwrapData,
+		},
+	},
+	{
+		// "Get Many" is n8n's own word for a list read, and its linter holds
+		// every node to it. MCP and REST say `list_*`, Make says "List": each
+		// integration follows its platform rather than the other surfaces.
+		name: 'Get Many',
+		value: 'getAll',
+		action: 'Get many surveys',
+		description: 'Retrieve a list of surveys owned by or shared with the account',
+		routing: {
+			request: { method: 'GET', url: '/surveys' },
+			send: { paginate: true },
+			operations: {
+				pagination: getOffsetPaginator({ itemsProperty: 'surveys', pageSize: 100 }),
+			},
+		},
+	},
+	{
+		// Also under `/responses/` in the API, also survey-level: the payload
+		// names its own identifier field `survey_id`.
+		name: 'Get Stats',
+		value: 'getStats',
+		action: 'Get survey statistics',
+		description:
+			'Retrieve views (view_count, one per visit that opened the survey, following only the date range), started and completed responses, completion rate, completion time and drop-off, and for a quiz its score figures',
+		routing: {
+			request: { method: 'GET', url: '=/surveys/{{$parameter.surveyId}}/responses/stats' },
+			output: unwrapData,
+		},
+	},
+	{
+		name: 'Move to Folder',
+		value: 'moveToFolder',
+		action: 'Move a survey to a folder',
+		description:
+			'File a survey personally or contribute an owned survey to a shared folder. Shared contributions grant members access. Removing shared contents can end folder access.',
+		routing: {
+			request: { method: 'PATCH', url: '=/surveys/{{$parameter.surveyId}}/folder' },
+			// Validate the destination before setIdempotencyKey, like Create.
+			send: { preSend: [setMoveDestinationIntoBody, setIdempotencyKey] },
+			output: unwrapData,
+		},
+	},
+	{
+		name: 'Publish',
+		value: 'publish',
+		action: 'Publish survey',
+		description:
+			'Publish the working draft and return the public survey URL. Leaving live poll mode ends the active session or rehearsal. The operation fails with plan_features_exceeded when plan_gate is blocked; inspect Get first to handle that branch before publishing.',
+		routing: {
+			request: { method: 'POST', url: '=/surveys/{{$parameter.surveyId}}/publish' },
+			send: { preSend: [setIdempotencyKey] },
+			output: unwrapData,
+		},
+	},
+	{
+		name: 'Revert Draft',
+		value: 'revertDraft',
+		action: 'Revert survey draft',
+		description:
+			'Discard every unpublished change in the working draft and put the published version back. Nothing this node can call brings the discarded work back. Only a survey that has been published can be reverted.',
+		// Two model-fillable inputs, `surveyId` and `idempotencyKey` — the
+		// floor for a write in this node, and the same pair `Delete`,
+		// `Publish` and `Unpublish` publish. Pinned in
+		// `test/survey-revert-draft.test.ts` against the real schema build.
+		//
+		// No confirmation toggle. None of the irreversible operations in
+		// this node has one any more: an automation runs unattended, and
+		// the person who builds one answers for what it deletes. The
+		// description says what is lost, and n8n's own answer for a risky
+		// tool call is the externally composed Human in the loop tool,
+		// which a workflow author can put in front of this node.
+		routing: {
+			request: { method: 'POST', url: '=/surveys/{{$parameter.surveyId}}/revert-draft' },
+			send: { preSend: [setIdempotencyKey] },
+			// Unwrapped whole rather than reduced to a marker the way `delete`
+			// is: no call this node can make hands the discarded draft back, so
+			// `discarded_changes` — the sections that differed, the question
+			// counts either side, and the wording of every question the draft
+			// had added, removed or changed — is the only account of the work
+			// this workflow gets.
+			output: unwrapData,
+		},
+	},
+	{
+		name: 'Unpublish',
+		value: 'unpublish',
+		action: 'Unpublish survey',
+		description:
+			'Take a survey offline and move it back to draft; ends any active live session or rehearsal status',
+		routing: {
+			request: { method: 'POST', url: '=/surveys/{{$parameter.surveyId}}/unpublish' },
+			send: { preSend: [setIdempotencyKey] },
+			output: unwrapData,
+		},
+	},
+	{
+		name: 'Update',
+		value: 'update',
+		action: 'Update survey',
+		description: 'Update the working draft; run windows and results/presentation sharing apply immediately in either edit mode. Results/presentation require owner access and responses scope.',
+		routing: {
+			request: { method: 'PATCH', url: '=/surveys/{{$parameter.surveyId}}' },
+			send: { preSend: [buildUpdateIntoBody, setIdempotencyKey] },
+			output: unwrapData,
+		},
+	},
 ];
 
 export const surveyOperations: INodeProperties[] = [
@@ -47,158 +185,12 @@ export const surveyOperations: INodeProperties[] = [
 		noDataExpression: true,
 		default: 'getAll',
 		displayOptions: { show: { resource: ['survey'] } },
-		options: [
-			{
-				name: 'Create',
-				value: 'create',
-				action: 'Create survey',
-				description: 'Create a new survey draft',
-				routing: {
-					request: { method: 'POST', url: '/surveys' },
-					// Validate before setIdempotencyKey so a rejected run doesn't burn a key.
-					send: { preSend: [requireTitleInManualMode, setIdempotencyKey] },
-					output: unwrapData,
-				},
-			},
-			{
-				name: 'Delete',
-				value: 'delete',
-				action: 'Delete survey',
-				description:
-					'Delete a survey and its responses — takes effect immediately and cannot be undone',
-				routing: {
-					request: { method: 'DELETE', url: '=/surveys/{{$parameter.surveyId}}' },
-					send: { preSend: [setIdempotencyKey] },
-					output: {
-						postReceive: [{ type: 'set', properties: { value: '={{ { "deleted": true } }}' } }],
-					},
-				},
-			},
-			{
-				name: 'Duplicate',
-				value: 'duplicate',
-				action: 'Duplicate survey',
-				description: 'Copy a survey into a new unpublished draft',
-				routing: {
-					request: { method: 'POST', url: '=/surveys/{{$parameter.surveyId}}/duplicate' },
-					send: { preSend: [setIdempotencyKey] },
-					output: unwrapData,
-				},
-			},
-			{
-				name: 'Get',
-				value: 'get',
-				action: 'Get survey',
-				description:
-					'Retrieve the complete working draft and latest published version. plan_gate.status reports whether the owner plan makes publishing clear, blocked, or currently unresolved; a blocked gate names every feature and required plan. Translation entries with status "pending" may contain master-locale placeholder text, not a completed target-locale translation.',
-				routing: {
-					request: { method: 'GET', url: '=/surveys/{{$parameter.surveyId}}' },
-					output: unwrapData,
-				},
-			},
-			{
-				// "Get Many" is n8n's own word for a list read, and its linter holds
-				// every node to it. MCP and REST say `list_*`, Make says "List": each
-				// integration follows its platform rather than the other surfaces.
-				name: 'Get Many',
-				value: 'getAll',
-				action: 'Get many surveys',
-				description: 'Retrieve a list of surveys owned by or shared with the account',
-				routing: {
-					request: { method: 'GET', url: '/surveys' },
-					send: { paginate: true },
-					operations: {
-						pagination: getOffsetPaginator({ itemsProperty: 'surveys', pageSize: 100 }),
-					},
-				},
-			},
-			{
-				// Also under `/responses/` in the API, also survey-level: the payload
-				// even names its own identifier field `surveyId`.
-				name: 'Get Stats',
-				value: 'getStats',
-				action: 'Get survey statistics',
-				description:
-					'Retrieve view count, started and completed responses, completion rate and completion time',
-				routing: {
-					request: { method: 'GET', url: '=/surveys/{{$parameter.surveyId}}/responses/stats' },
-					output: unwrapData,
-				},
-			},
-			{
-				name: 'Publish',
-				value: 'publish',
-				action: 'Publish survey',
-				description:
-					'Publish the working draft and return the public survey URL. The operation fails with plan_features_exceeded when plan_gate is blocked; inspect Get first to handle that branch before publishing.',
-				routing: {
-					request: { method: 'POST', url: '=/surveys/{{$parameter.surveyId}}/publish' },
-					send: { preSend: [setIdempotencyKey] },
-					output: unwrapData,
-				},
-			},
-			{
-				name: 'Revert Draft',
-				value: 'revertDraft',
-				action: 'Revert survey draft',
-				description:
-					'Discard every unpublished change in the working draft and put the published version back. Nothing this node can call brings the discarded work back. Only a survey that has been published can be reverted.',
-				// Two model-fillable inputs, `surveyId` and `idempotencyKey` — the
-				// floor for a write in this node, and the same pair `Delete`,
-				// `Publish` and `Unpublish` publish. Pinned in
-				// `test/survey-revert-draft.test.ts` against the real schema build.
-				//
-				// No confirmation toggle, deliberately. `confirmDeleteAll` exists on
-				// `response:delete` because that operation has a *selector*: a
-				// model-filled `Delete Mode` can escalate a named list of IDs into
-				// "every response of the survey", and the toggle is the second lock
-				// on that escalation. This operation has no selector to escalate
-				// from — it always takes the whole draft of the one survey the node
-				// addresses — so a toggle would bound nothing that pinning the
-				// **Survey** field does not already bound, while making every
-				// legitimate use refuse until switched on. And it would not be an
-				// access control either way: the AI schema is built from stored
-				// values, so `noDataExpression` on such a toggle would keep it out
-				// of the editor's expression menu and not out of the schema.
-				routing: {
-					request: { method: 'POST', url: '=/surveys/{{$parameter.surveyId}}/revert-draft' },
-					send: { preSend: [setIdempotencyKey] },
-					// Unwrapped whole rather than reduced to a marker the way `delete`
-					// is: no call this node can make hands the discarded draft back, so
-					// `discarded_changes` — the sections that differed, the question
-					// counts either side, and the wording of every question the draft
-					// had added, removed or changed — is the only account of the work
-					// this workflow gets.
-					output: unwrapData,
-				},
-			},
-			{
-				name: 'Unpublish',
-				value: 'unpublish',
-				action: 'Unpublish survey',
-				description: 'Take a survey offline and move it back to draft status',
-				routing: {
-					request: { method: 'POST', url: '=/surveys/{{$parameter.surveyId}}/unpublish' },
-					send: { preSend: [setIdempotencyKey] },
-					output: unwrapData,
-				},
-			},
-			{
-				name: 'Update',
-				value: 'update',
-				action: 'Update survey',
-				description: 'Apply changes to the working draft without publishing them',
-				routing: {
-					request: { method: 'PATCH', url: '=/surveys/{{$parameter.surveyId}}' },
-					send: { preSend: [buildUpdateIntoBody, setIdempotencyKey] },
-					output: unwrapData,
-				},
-			},
-		],
+		options: surveyOperationOptions,
 	},
 ];
 
 export const surveyFields: INodeProperties[] = [
+	...surveyModeFields,
 	...updateBuilderFields,
 	{
 		...surveyLocator,
@@ -210,10 +202,12 @@ export const surveyFields: INodeProperties[] = [
 			show: {
 				resource: ['survey'],
 				operation: [
+					'changeMode',
 					'delete',
 					'duplicate',
 					'get',
 					'getStats',
+					'moveToFolder',
 					'publish',
 					'revertDraft',
 					'unpublish',
@@ -256,7 +250,7 @@ export const surveyFields: INodeProperties[] = [
 		name: 'returnAll',
 		type: 'boolean',
 		default: false,
-		displayOptions: { show: { resource: ['survey'], operation: ['getAll'] } },
+		displayOptions: show(['getAll']),
 		description: 'Whether to return all results or only up to a given limit',
 	},
 	{
@@ -269,14 +263,27 @@ export const surveyFields: INodeProperties[] = [
 		routing: { send: { type: 'query', property: 'limit' } },
 		description: 'Max number of results to return',
 	},
+
 	{
 		displayName: 'Options',
 		name: 'options',
 		type: 'collection',
 		placeholder: 'Add option',
 		default: {},
-		displayOptions: { show: { resource: ['survey'], operation: ['getAll'] } },
+		displayOptions: show(['getAll']),
 		options: [
+			{
+				displayName: 'Folder Name or ID',
+				name: 'folderId',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getFolderFilters' },
+				default: '',
+				routing: {
+					send: { type: 'query', property: 'folder_id', value: '={{ $value || undefined }}' },
+				},
+				description:
+					'Only surveys in this folder of yours, or with "Unfiled Surveys" only those in no folder. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+			},
 			{
 				displayName: 'Status',
 				name: 'status',
@@ -290,7 +297,108 @@ export const surveyFields: INodeProperties[] = [
 				routing: { send: { type: 'query', property: 'status' } },
 				description: 'Only return surveys with this publication status',
 			},
+			{
+				displayName: 'Survey Mode',
+				name: 'surveyMode',
+				type: 'options',
+				options: [
+					{ name: 'Survey', value: 'survey' },
+					{ name: 'Quiz', value: 'quiz' },
+					{ name: 'Live Poll', value: 'live' },
+				],
+				default: 'survey',
+				routing: { send: { type: 'query', property: 'survey_mode' } },
+				description: 'Only surveys whose working draft is in this survey mode',
+			},
 		],
+	},
+
+	/* -------------------------------------------------------------------- */
+	/*                            survey:getStats                           */
+	/* -------------------------------------------------------------------- */
+	{
+		displayName: 'Options',
+		name: 'options',
+		type: 'collection',
+		placeholder: 'Add option',
+		default: {},
+		displayOptions: show(['getStats']),
+		options: analyticsOptions('getStats'),
+	},
+	{
+		// A GET, so the rows travel on the query string as one JSON array. The
+		// field carries the preSend, keeping the read itself free of any.
+		...answerFiltersField(
+			show(['getStats']),
+			'Count only responses that answered particular questions in particular ways, or answered or skipped them. Filters combine. At most 200 rows.',
+		),
+		routing: { send: { preSend: [setAnswerFiltersIntoQuery] } },
+	},
+	responseFiltersField(show(['getStats']), 'query'),
+
+	/* -------------------------------------------------------------------- */
+	/*                          survey:moveToFolder                         */
+	/* -------------------------------------------------------------------- */
+	{
+		displayName: 'Destination',
+		name: 'moveDestination',
+		type: 'options',
+		default: 'folder',
+		options: [
+			{
+				name: 'Existing Folder',
+				value: 'folder',
+				description: 'One of your folders, chosen from the list',
+			},
+			{
+				name: 'Folder by Name',
+				value: 'name',
+				description: 'One of your folders, named. It can be created when missing.',
+			},
+			{
+				name: 'Top Level',
+				value: 'top',
+				description: 'Out of every folder',
+			},
+		],
+		displayOptions: show(['moveToFolder']),
+		description: 'Where the survey goes',
+	},
+	{
+		displayName: 'Folder Name or ID',
+		name: 'folderId',
+		type: 'options',
+		typeOptions: { loadOptionsMethod: 'getFolders' },
+		default: '',
+		required: true,
+		displayOptions: {
+			show: { resource: ['survey'], operation: ['moveToFolder'], moveDestination: ['folder'] },
+		},
+		description:
+			'The folder to file the survey in. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+	},
+	{
+		displayName: 'Folder Name',
+		name: 'folderName',
+		type: 'string',
+		default: '',
+		required: true,
+		placeholder: 'e.g. Customer feedback',
+		displayOptions: {
+			show: { resource: ['survey'], operation: ['moveToFolder'], moveDestination: ['name'] },
+		},
+		description: 'The name of one of your folders. Case does not matter.',
+	},
+	{
+		displayName: 'Create If Missing',
+		name: 'createIfMissing',
+		type: 'boolean',
+		default: false,
+		displayOptions: {
+			show: { resource: ['survey'], operation: ['moveToFolder'], moveDestination: ['name'] },
+		},
+		description:
+			'Whether to create the folder when you have none of that name. Off, a missing folder fails the step.',
 	},
 
 	/* -------------------------------------------------------------------- */
@@ -305,7 +413,7 @@ export const surveyFields: INodeProperties[] = [
 			{
 				name: 'AI',
 				value: 'ai',
-				description: 'Let empirio generate the content from a prompt',
+				description: 'Let empirio.ai generate the content from a prompt',
 			},
 			{
 				name: 'Manual',
@@ -332,888 +440,25 @@ export const surveyFields: INodeProperties[] = [
 		routing: { send: { type: 'body', property: 'ai_prompt' } },
 		description: 'What the generated survey should cover',
 	},
-	// Two definitions of the same parameter, gated on Mode, because `required`
-	// cannot be conditional: a title is mandatory when the content is written by
-	// hand, and optional when a model generates one. Their displayOptions are
-	// disjoint, so exactly one is ever shown.
-	{
-		displayName: 'Title',
-		name: 'title',
-		type: 'string',
-		default: '',
-		required: true,
-		displayOptions: {
-			show: { resource: ['survey'], operation: ['create'], mode: ['manual'] },
-		},
-		placeholder: 'e.g. Customer Satisfaction Q1',
-		routing: {
-			send: { type: 'body', property: 'metadata.title', value: '={{$value || undefined}}' },
-		},
-		description: 'Title shown to respondents and in the dashboard',
-	},
-	{
-		displayName: 'Title',
-		name: 'title',
-		type: 'string',
-		default: '',
-		displayOptions: {
-			show: { resource: ['survey'], operation: ['create'], mode: ['ai'] },
-		},
-		placeholder: 'e.g. Customer Satisfaction Q1',
-		// Routed through a preSend rather than `send: { property: 'metadata.title' }`:
-		// a dotted body property materialises its parent even when the value is
-		// undefined, so the declarative form always shipped `metadata: {}` and took
-		// away the very escape this field's "leave empty" promises. See
-		// `setAiTitleIntoBody`.
-		routing: { send: { preSend: [setAiTitleIntoBody] } },
-		description: 'Overrides the generated title. Leave empty to keep the one the model writes.',
-	},
-	{
-		displayName: 'Questions',
-		name: 'questionInput',
-		type: 'options',
-		options: [
-			{
-				name: 'Builder',
-				value: 'builder',
-				description: 'Assemble the questions from typed fields',
-			},
-			{
-				name: 'JSON',
-				value: 'json',
-				description: 'Send a raw question array, for generated or copied content',
-			},
-		],
-		default: 'builder',
-		displayOptions: {
-			show: { resource: ['survey'], operation: ['create'], mode: ['manual'] },
-		},
-		// Both inputs are read by this one preSend, so exactly one of them ends up
-		// on the body no matter which field n8n considers visible.
-		routing: { send: { preSend: [buildQuestionsIntoBody] } },
-		description: 'How the questions are entered',
-	},
-	{
-		displayName: 'Question List',
-		name: 'questionsBuilder',
-		type: 'fixedCollection',
-		required: true,
-		typeOptions: { multipleValues: true, sortable: true, minRequiredFields: 1 },
-		placeholder: 'Add Question',
-		default: {},
-		displayOptions: {
-			show: {
-				resource: ['survey'],
-				operation: ['create'],
-				mode: ['manual'],
-				questionInput: ['builder'],
-			},
-		},
-		description: 'The questions of the survey, in the order respondents see them',
-		options: [
-			{
-				name: 'question',
-				displayName: 'Question',
-				values: questionEntryFields,
-			},
-		],
-	},
-	{
-		displayName: 'Questions (JSON)',
-		name: 'questions',
-		type: 'json',
-		required: true,
-		// Blank, not `[]`. This was the one control in the node pre-filled with a
-		// value the node itself refuses — `questionsFromJson` answers *"A survey
-		// needs at least one question"* to an empty list and to a blank alike, so
-		// the old default put a rejection in the field before the author had
-		// typed anything. Blank matches the nine other `type: 'json'` fields in
-		// this file and leaves the shape to the placeholder, which cannot be
-		// mistaken for a value that would send.
-		default: '',
-		placeholder: '[{ "type": "text", "question": "What could we do better?" }]',
-		displayOptions: {
-			show: {
-				resource: ['survey'],
-				operation: ['create'],
-				mode: ['manual'],
-				questionInput: ['json'],
-			},
-		},
-		description:
-			'Array of question objects. Each needs a "type" and a "question" text plus the fields of that question type. Give a question or an option a "ref" to name it: the name is stored, comes back from Get a Survey, and is how Logic Rules and Translations reference it in this same call \u2014 identifiers are assigned by the server and are not accepted here. The response reports every identifier it assigned under "created".',
-	},
-	{
-		displayName: 'Additional Fields',
-		name: 'additionalFields',
-		type: 'collection',
-		placeholder: 'Add field',
-		default: {},
-		displayOptions: { show: { resource: ['survey'], operation: ['create'] } },
-		options: [
-			{
-				displayName: 'Additional Locales',
-				name: 'additionalLocales',
-				type: 'string',
-				default: '',
-				placeholder: 'e.g. en-US, fr-FR',
-				routing: {
-					send: {
-						type: 'body',
-						property: 'settings.additional_locales',
-						value:
-							'={{ $value ? $value.split(",").map(l => l.trim()).filter(l => l) : undefined }}',
-					},
-				},
-				description:
-					'Further locales the survey can be answered in, comma-separated and in BCP 47 form (for example `en-US`). A locale has to be listed here before a translation can be written for it.',
-			},
-			{
-				displayName: 'Auto Advance',
-				name: 'autoAdvance',
-				type: 'boolean',
-				default: false,
-				routing: { send: { type: 'body', property: 'settings.auto_advance' } },
-				description:
-					'Whether supported question types move the respondent on automatically after an answer',
-			},
-			{
-				// Preserve saved mappings without offering an editable field.
-				displayName: 'Description',
-				name: 'description',
-				type: 'hidden',
-				default: '',
-				routing: { send: { type: 'body', property: 'metadata.description' } },
-			},
-			{
-				displayName: 'Display Mode',
-				name: 'displayMode',
-				type: 'options',
-				options: displayModeOptions,
-				default: 'single',
-				routing: { send: { type: 'body', property: 'metadata.display_mode' } },
-				description: 'How questions are laid out for respondents',
-			},
-			{
-				displayName: 'End Page',
-				name: 'endPage',
-				type: 'collection',
-				placeholder: 'Add Field',
-				default: {},
-				routing: {
-					send: {
-						preSend: [
-							setSectionIntoBody(
-								'additionalFields.endPage',
-								'end_page',
-								{
-									enabled: 'enabled',
-									title: 'title',
-									description: 'description',
-									showTitle: 'show_title',
-									showDescription: 'show_description',
-									showButton: 'show_button',
-									buttonText: 'button_text',
-									buttonUrl: 'button_url',
-									autoRedirect: 'auto_redirect',
-									redirectDelay: 'redirect_delay',
-								},
-								{ enabled: true },
-							),
-						],
-					},
-				},
-				description: 'End page shown after the final question. Only what you add here is changed.',
-				options: [
-					{
-						displayName: 'Auto-Redirect',
-						name: 'autoRedirect',
-						type: 'boolean',
-						default: false,
-						description:
-							'Whether to send respondents to the button link on their own, without them pressing it',
-					},
-					{
-						displayName: 'Button Text',
-						name: 'buttonText',
-						type: 'string',
-						default: '',
-						description: 'Label of the call-to-action button',
-					},
-					{
-						displayName: 'Button URL',
-						name: 'buttonUrl',
-						type: 'string',
-						default: '',
-						description: 'Where the button leads, and the redirect target when auto-redirect is on',
-					},
-					{
-						displayName: 'Description',
-						name: 'description',
-						type: 'string',
-						typeOptions: { rows: 3 },
-						default: '',
-						description: 'End page text. Leave out to keep the default wording.',
-					},
-					{
-						displayName: 'Enabled',
-						name: 'enabled',
-						type: 'boolean',
-						default: true,
-						description: 'Whether respondents see an end page after the final question',
-					},
-					{
-						displayName: 'Redirect Delay',
-						name: 'redirectDelay',
-						type: 'string',
-						default: '',
-						placeholder: '5s',
-						description: 'How long to wait before redirecting',
-					},
-					{
-						displayName: 'Show Button',
-						name: 'showButton',
-						type: 'boolean',
-						default: false,
-						description: 'Whether to show a call-to-action button on the end page',
-					},
-					{
-						displayName: 'Show Description',
-						name: 'showDescription',
-						type: 'boolean',
-						default: true,
-						description: 'Whether to show the text. Turn off to hide it even when one is set.',
-					},
-					{
-						displayName: 'Show Title',
-						name: 'showTitle',
-						type: 'boolean',
-						default: true,
-						description: 'Whether to show the title. Turn off to hide it even when one is set.',
-					},
-					{
-						displayName: 'Title',
-						name: 'title',
-						type: 'string',
-						default: '',
-						description: 'End page title. Leave out to keep the default thank-you title.',
-					},
-				],
-			},
-			{
-				displayName: 'Hide Branding',
-				name: 'hideBranding',
-				type: 'boolean',
-				default: false,
-				routing: { send: { type: 'body', property: 'settings.hide_branding' } },
-				description: 'Whether to hide empirio.ai branding in the survey footer',
-			},
-			{
-				displayName: 'Logic Rules',
-				name: 'logicRules',
-				type: 'json',
-				// Only in JSON mode. Both this field and Translations address the
-				// questions of the same request by the `ref` given alongside them,
-				// and the Questions builder offers no `ref` — deliberately, because
-				// naming things is what the JSON form is for. Offered in builder
-				// mode the field was unusable: every rule named something no
-				// question declared, and the create answered `400`.
-				displayOptions: { show: { '/questionInput': ['json'] } },
-				default: '',
-				// Refs on both sides, because that is the only spelling that can work
-				// here: the identifiers do not exist until this request is processed,
-				// and a caller-chosen `option_id` is refused on a question being
-				// created. `screening` and `not_eligible` are the names the matching
-				// Questions (JSON) entry would give the question and the option.
-				placeholder:
-					'[{ "question_id": "screening", "condition": "equals", "values": ["not_eligible"], "action": "end-survey" }]',
-				routing: {
-					send: {
-						preSend: [
-							parseJsonIntoBody(
-								'additionalFields.logicRules',
-								'logic_rules',
-								'Logic Rules',
-								'array',
-							),
-						],
-					},
-				},
-				description:
-					'Available only with Questions set to JSON, because a rule names the questions and answer options of this same request by the `ref` you give them there and the Questions builder has no refs. A state list, not the operations Survey: Update takes \u2014 there is nothing to patch on a survey being created, so this takes the shape Survey: Get reports. The response reports every assigned identifier under Created. An empty list is refused rather than sent \u2014 remove the field to create the survey without logic.',
-			},
-			{
-				displayName: 'Logo URL',
-				name: 'logoUrl',
-				type: 'string',
-				default: '',
-				placeholder: 'e.g. https://cdn.example.com/logo.png',
-				routing: { send: { preSend: [setCreateLogoIntoBody] } },
-				description:
-					'The survey logo, as an `https` URL. empirio.ai fetches the image, checks it is a PNG, JPEG or WebP within the size limits, and stores it. A storage path is not accepted here — it would have to contain the ID of a survey that does not exist yet; Survey: Update takes both forms.',
-			},
-			{
-				displayName: 'Master Locale',
-				name: 'masterLocale',
-				type: 'options',
-				options: masterLocaleOptions,
-				default: '',
-				routing: {
-					send: {
-						type: 'body',
-						property: 'settings.master_locale',
-						value: '={{ $value || undefined }}',
-					},
-				},
-				description:
-					"The survey's primary locale, in BCP 47 form. Leave empty to take the account's preferred locale.",
-			},
-			{
-				displayName: 'Multi Language Enabled',
-				name: 'multiLanguageEnabled',
-				type: 'boolean',
-				default: false,
-				routing: { send: { type: 'body', property: 'settings.multi_language_enabled' } },
-				description: 'Whether respondents may switch the survey language',
-			},
-			{
-				displayName: 'Primary Color',
-				name: 'primaryColor',
-				type: 'color',
-				default: '',
-				routing: { send: { type: 'body', property: 'design.primary_color' } },
-				description: 'Accent color used throughout the survey',
-			},
-			{
-				displayName: 'Run End',
-				name: 'scheduleEnd',
-				type: 'dateTime',
-				default: '',
-				routing: { send: { preSend: [setScheduleIntoBody('additionalFields')] } },
-				description:
-					'When the survey deactivates itself. Must be later than Run Start. Leave empty to keep it open. Send the literal `null` to remove an end that is already set.',
-			},
-			{
-				displayName: 'Run Start',
-				name: 'scheduleStart',
-				type: 'dateTime',
-				default: '',
-				routing: { send: { preSend: [setScheduleIntoBody('additionalFields')] } },
-				description:
-					'When the survey activates itself, without anybody publishing again. Leave empty to open it as soon as it is published. Send the literal `null` to remove a start that is already set.',
-			},
-			{
-				displayName: 'Show Progress',
-				name: 'showProgress',
-				type: 'boolean',
-				default: true,
-				routing: { send: { type: 'body', property: 'settings.show_progress' } },
-				description: 'Whether respondents see a progress indicator',
-			},
-			{
-				displayName: 'Show Question Numbers',
-				name: 'showQuestionNumbers',
-				type: 'boolean',
-				default: true,
-				routing: { send: { type: 'body', property: 'settings.show_question_numbers' } },
-				description: 'Whether questions are numbered for respondents',
-			},
-			{
-				displayName: 'Template',
-				name: 'template',
-				type: 'options',
-				options: templateOptions,
-				default: 'standard',
-				routing: { send: { type: 'body', property: 'design.template' } },
-				description: 'Visual template applied to the survey',
-			},
-			{
-				displayName: 'Translations',
-				name: 'translations',
-				type: 'json',
-				// Only in JSON mode. Both this field and Translations address the
-				// questions of the same request by the `ref` given alongside them,
-				// and the Questions builder offers no `ref` — deliberately, because
-				// naming things is what the JSON form is for. Offered in builder
-				// mode the field was unusable: every rule named something no
-				// question declared, and the create answered `400`.
-				displayOptions: { show: { '/questionInput': ['json'] } },
-				default: '',
-				placeholder: '{ "metadata": { "en-US": { "title": "…" } } }',
-				routing: {
-					send: {
-						preSend: [
-							parseJsonIntoBody(
-								'additionalFields.translations',
-								'translations',
-								'Translations',
-								'object',
-							),
-						],
-					},
-				},
-				description:
-					'Available only with Questions set to JSON, because `questions` is keyed by the `ref` each question carries there and the Questions builder has no refs. `metadata` is keyed by locale; `questions` by locale and then by ref, with option labels keyed by option ref. Every locale used here has to be listed in Additional Locales, or it comes back as a warning and is not written.',
-			},
-			{
-				displayName: 'Welcome Page',
-				name: 'welcomePage',
-				type: 'collection',
-				placeholder: 'Add Field',
-				default: {},
-				routing: {
-					send: {
-						preSend: [
-							setSectionIntoBody(
-								'additionalFields.welcomePage',
-								'welcome_page',
-								{
-									enabled: 'enabled',
-									title: 'title',
-									description: 'description',
-								},
-								{ enabled: true },
-							),
-						],
-					},
-				},
-				description:
-					'Welcome page shown before the first question. Only what you add here is changed.',
-				options: [
-					{
-						displayName: 'Description',
-						name: 'description',
-						type: 'string',
-						typeOptions: { rows: 3 },
-						default: '',
-						description: 'Text under the title — for example how long the survey takes',
-					},
-					{
-						displayName: 'Enabled',
-						name: 'enabled',
-						type: 'boolean',
-						default: true,
-						description: 'Whether respondents see a welcome page before the first question',
-					},
-					{
-						displayName: 'Title',
-						name: 'title',
-						type: 'string',
-						default: '',
-						description: 'Welcome page title',
-					},
-				],
-			},
-		],
-	},
-	{
-		displayName: 'Update Fields',
-		name: 'updateFields',
-		type: 'collection',
-		placeholder: 'Add field',
-		default: {},
-		displayOptions: {
-			show: { resource: ['survey'], operation: ['update'], mode: ['manual'] },
-		},
-		options: [
-			{
-				// Preserve saved mappings without offering an editable field.
-				displayName: 'Description',
-				name: 'description',
-				type: 'hidden',
-				default: '',
-				routing: { send: { type: 'body', property: 'metadata.description' } },
-			},
-			{
-				displayName: 'Display Mode',
-				name: 'displayMode',
-				type: 'options',
-				options: displayModeOptions,
-				default: 'single',
-				routing: { send: { type: 'body', property: 'metadata.display_mode' } },
-				description: 'How questions are laid out for respondents',
-			},
-			{
-				displayName: 'End Page',
-				name: 'endPage',
-				type: 'collection',
-				placeholder: 'Add Field',
-				default: {},
-				routing: {
-					send: {
-						preSend: [
-							setSectionIntoBody('updateFields.endPage', 'end_page', {
-								enabled: 'enabled',
-								title: 'title',
-								description: 'description',
-								showTitle: 'show_title',
-								showDescription: 'show_description',
-								showButton: 'show_button',
-								buttonText: 'button_text',
-								buttonUrl: 'button_url',
-								autoRedirect: 'auto_redirect',
-								redirectDelay: 'redirect_delay',
-							}),
-						],
-					},
-				},
-				description: 'End page shown after the final question. Only what you add here is changed.',
-				options: [
-					{
-						displayName: 'Auto-Redirect',
-						name: 'autoRedirect',
-						type: 'boolean',
-						default: false,
-						description:
-							'Whether to send respondents to the button link on their own, without them pressing it',
-					},
-					{
-						displayName: 'Button Text',
-						name: 'buttonText',
-						type: 'string',
-						default: '',
-						description: 'Label of the call-to-action button',
-					},
-					{
-						displayName: 'Button URL',
-						name: 'buttonUrl',
-						type: 'string',
-						default: '',
-						description: 'Where the button leads, and the redirect target when auto-redirect is on',
-					},
-					{
-						displayName: 'Description',
-						name: 'description',
-						type: 'string',
-						typeOptions: { rows: 3 },
-						default: '',
-						description: 'End page text. Leave out to keep the default wording.',
-					},
-					{
-						displayName: 'Enabled',
-						name: 'enabled',
-						type: 'boolean',
-						default: true,
-						description: 'Whether respondents see an end page after the final question',
-					},
-					{
-						displayName: 'Redirect Delay',
-						name: 'redirectDelay',
-						type: 'string',
-						default: '',
-						placeholder: '5s',
-						description: 'How long to wait before redirecting',
-					},
-					{
-						displayName: 'Show Button',
-						name: 'showButton',
-						type: 'boolean',
-						default: false,
-						description: 'Whether to show a call-to-action button on the end page',
-					},
-					{
-						displayName: 'Show Description',
-						name: 'showDescription',
-						type: 'boolean',
-						default: true,
-						description: 'Whether to show the text. Turn off to hide it even when one is set.',
-					},
-					{
-						displayName: 'Show Title',
-						name: 'showTitle',
-						type: 'boolean',
-						default: true,
-						description: 'Whether to show the title. Turn off to hide it even when one is set.',
-					},
-					{
-						displayName: 'Title',
-						name: 'title',
-						type: 'string',
-						default: '',
-						description: 'End page title. Leave out to keep the default thank-you title.',
-					},
-				],
-			},
-			{
-				displayName: 'Logic Rule Operations',
-				name: 'logicRuleOperations',
-				type: 'json',
-				displayOptions: { show: { '/editInput': ['json'] } },
-				default: '',
-				routing: {
-					send: {
-						preSend: [
-							parseJsonIntoBody(
-								'updateFields.logicRuleOperations',
-								'logic_rule_operations',
-								'Logic Rule Operations',
-								'array',
-							),
-						],
-					},
-				},
-				description:
-					'Array of logic rule operations, each with an "op" of add, update or delete. The field is named for what it takes: \u201Clogic rules\u201D is what `survey:get` reports back as state, and sending that list here is refused. An empty list asks for no change and is refused rather than sent \u2014 remove the field to leave the logic rules alone.',
-			},
-			{
-				displayName: 'Logo Path',
-				name: 'logoUrl',
-				type: 'string',
-				default: '',
-				placeholder: 'e.g. 3f8d4b21-…/9a1c7e05-…/logo.png',
-				routing: { send: { preSend: [setLogoUrlIntoBody] } },
-				description:
-					'The survey logo as the storage asset path Survey: Get returns under Design — not an absolute URL. Send `null` to remove it. There is no counterpart on Create: the path contains the survey ID, which does not exist yet.',
-			},
-			{
-				displayName: 'Option Operations',
-				name: 'optionOperations',
-				type: 'json',
-				displayOptions: { show: { '/editInput': ['json'] } },
-				default: '',
-				routing: {
-					send: {
-						preSend: [
-							parseJsonIntoBody(
-								'updateFields.optionOperations',
-								'option_operations',
-								'Option Operations',
-								'array',
-							),
-						],
-					},
-				},
-				description:
-					'Array of answer-option changes, each with an "op" of add, rename, delete or reorder. An "add" may carry a "ref" to name the new option; wherever an "option_id" is expected a "ref" is accepted too. An empty list asks for no change and is refused rather than sent \u2014 remove the field to leave the options alone.',
-			},
-			{
-				displayName: 'Primary Color',
-				name: 'primaryColor',
-				type: 'color',
-				default: '',
-				routing: { send: { type: 'body', property: 'design.primary_color' } },
-				description: 'Accent color used throughout the survey',
-			},
-			{
-				displayName: 'Question Operations',
-				name: 'questionOperations',
-				type: 'json',
-				displayOptions: { show: { '/editInput': ['json'] } },
-				default: '',
-				routing: {
-					send: {
-						preSend: [
-							parseJsonIntoBody(
-								'updateFields.questionOperations',
-								'question_operations',
-								'Question Operations',
-								'array',
-							),
-						],
-					},
-				},
-				description:
-					'Array of question changes, each with an "op" of add, update, delete or reorder. An "add" also needs a "position" — {"type": "end"}, {"type": "index", "value": 0} or {"type": "before"/"after", "question_id": "…"} — and may carry a "ref" naming the question; wherever a "question_id" is expected a "ref" is accepted too. An empty list asks for no change and is refused rather than sent — remove the field to leave the questions alone.',
-			},
-			{
-				displayName: 'Run End',
-				name: 'scheduleEnd',
-				type: 'dateTime',
-				default: '',
-				routing: { send: { preSend: [setScheduleIntoBody('updateFields')] } },
-				description:
-					'When the survey deactivates itself. Must be later than Run Start. Leave empty to keep it open. Send the literal `null` to remove an end that is already set.',
-			},
-			{
-				displayName: 'Run Start',
-				name: 'scheduleStart',
-				type: 'dateTime',
-				default: '',
-				routing: { send: { preSend: [setScheduleIntoBody('updateFields')] } },
-				description:
-					'When the survey activates itself, without anybody publishing again. Leave empty to open it as soon as it is published. Send the literal `null` to remove a start that is already set.',
-			},
-			{
-				displayName: 'Settings',
-				name: 'settings',
-				type: 'collection',
-				placeholder: 'Add Setting',
-				default: {},
-				routing: {
-					send: {
-						preSend: [
-							setSectionIntoBody('updateFields.settings', 'settings', {
-								showProgress: 'show_progress',
-								showQuestionNumbers: 'show_question_numbers',
-								autoAdvance: 'auto_advance',
-								hideBranding: 'hide_branding',
-								masterLocale: 'master_locale',
-								multiLanguageEnabled: 'multi_language_enabled',
-								additionalLocales: 'additional_locales',
-							}),
-						],
-					},
-				},
-				description: 'Survey settings to change. Only what you add here is changed.',
-				options: [
-					{
-						displayName: 'Additional Locales',
-						name: 'additionalLocales',
-						type: 'multiOptions',
-						options: [...supportedLocaleOptions],
-						default: [],
-						description:
-							'Languages offered alongside the survey language. A locale has to be listed here before Translations can write it.',
-					},
-					{
-						displayName: 'Auto-Advance',
-						name: 'autoAdvance',
-						type: 'boolean',
-						default: true,
-						description:
-							'Whether to move on automatically once a question is answered. Turn off to make respondents press continue.',
-					},
-					{
-						displayName: 'Hide Branding',
-						name: 'hideBranding',
-						type: 'boolean',
-						default: false,
-						description: 'Whether to hide empirio.ai branding in the survey footer',
-					},
-					{
-						displayName: 'Master Locale',
-						name: 'masterLocale',
-						type: 'options',
-						options: [...supportedLocaleOptions],
-						default: 'en-US',
-						description: 'The language the survey itself is written in',
-					},
-					{
-						displayName: 'Multi-Language Enabled',
-						name: 'multiLanguageEnabled',
-						type: 'boolean',
-						default: false,
-						description: 'Whether respondents can pick the language they answer in',
-					},
-					{
-						displayName: 'Show Progress',
-						name: 'showProgress',
-						type: 'boolean',
-						default: true,
-						description: 'Whether to show a progress indicator while the survey is filled in',
-					},
-					{
-						displayName: 'Show Question Numbers',
-						name: 'showQuestionNumbers',
-						type: 'boolean',
-						default: true,
-						description: 'Whether to show numeric question labels (1, 2, 3…)',
-					},
-				],
-			},
-			{
-				displayName: 'Template',
-				name: 'template',
-				type: 'options',
-				options: templateOptions,
-				default: 'standard',
-				routing: { send: { type: 'body', property: 'design.template' } },
-				description: 'Visual template applied to the survey',
-			},
-			{
-				displayName: 'Title',
-				name: 'title',
-				type: 'string',
-				default: '',
-				routing: { send: { type: 'body', property: 'metadata.title' } },
-				description: 'Title shown to respondents and in the dashboard',
-			},
-			{
-				displayName: 'Translations',
-				name: 'translations',
-				type: 'json',
-				displayOptions: { show: { '/editInput': ['json'] } },
-				default: '',
-				routing: {
-					send: {
-						preSend: [
-							parseJsonIntoBody(
-								'updateFields.translations',
-								'translations',
-								'Translations',
-								'object',
-							),
-						],
-					},
-				},
-				description:
-					'Translation patches, in two sections: `metadata` for the survey\u2019s own copy and `questions` for the question content. The locale sits **inside** each section, not around it \u2014 `{ "questions": { "&lt;locale&gt;": { "&lt;question_id&gt;": \u2026 } } }`, not `{ "&lt;locale&gt;": \u2026 }`, which is a different shape and is refused with `400` rather than written. A metadata locale takes `title`, `welcomePage`, `endPage` and `status`; a question takes `question`, `subtitle`, `options` (keyed by `option_id`), `scale_labels` (scale questions only \u2014 the key on any other type refuses the call), `matrix_rows`, `matrix_columns`, `content`, `privacy_checkbox_label` and `status`. `status` is the freshness marker \u2014 `pending`, `ai_generated`, `reviewed` or `outdated`; left out, text this request actually changes is marked `reviewed`, so send `ai_generated` explicitly for model output. The locale must already be listed in the survey\u2019s `settings.additional_locales`. Example: `{ "metadata": { "en-US": { "title": "Customer survey" } }, "questions": { "en-US": { "q_text": { "question": "What is your company called?" } } } }`.',
-			},
-			{
-				displayName: 'Welcome Page',
-				name: 'welcomePage',
-				type: 'collection',
-				placeholder: 'Add Field',
-				default: {},
-				routing: {
-					send: {
-						preSend: [
-							setSectionIntoBody('updateFields.welcomePage', 'welcome_page', {
-								enabled: 'enabled',
-								title: 'title',
-								description: 'description',
-							}),
-						],
-					},
-				},
-				description:
-					'Welcome page shown before the first question. Only what you add here is changed.',
-				options: [
-					{
-						displayName: 'Description',
-						name: 'description',
-						type: 'string',
-						typeOptions: { rows: 3 },
-						default: '',
-						description: 'Text under the title — for example how long the survey takes',
-					},
-					{
-						displayName: 'Enabled',
-						name: 'enabled',
-						type: 'boolean',
-						default: true,
-						description: 'Whether respondents see a welcome page before the first question',
-					},
-					{
-						displayName: 'Title',
-						name: 'title',
-						type: 'string',
-						default: '',
-						description: 'Welcome page title',
-					},
-				],
-			},
-		],
-	},
+	...surveyCreateFields,
+	...surveyUpdateFields,
 	{
 		displayName: 'Idempotency Key',
 		name: 'idempotencyKey',
-		// Retain saved values without exposing a technical input in the editor.
+		// The contract's `idempotency_key`, without an editor control: a stored value
+		// (imported workflow, `$fromAI`) is sent, otherwise one is derived. See Idempotency.ts.
 		type: 'hidden',
 		default: '',
-		displayOptions: {
-			show: {
-				resource: ['survey'],
-				operation: [
-					'create',
-					'delete',
-					'duplicate',
-					'publish',
-					'revertDraft',
-					'unpublish',
-					'update',
-				],
-			},
-		},
+		displayOptions: show([
+			'changeMode',
+			'create',
+			'delete',
+			'duplicate',
+			'moveToFolder',
+			'publish',
+			'revertDraft',
+			'unpublish',
+			'update',
+		]),
 	},
 ];

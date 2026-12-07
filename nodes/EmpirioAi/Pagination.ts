@@ -1,11 +1,14 @@
-import type {
-	DeclarativeRestApiSettings,
-	IDataObject,
-	IExecutePaginationFunctions,
-	INodeExecutionData,
+import {
+	NodeOperationError,
+	type DeclarativeRestApiSettings,
+	type IDataObject,
+	type IExecutePaginationFunctions,
+	type IExecuteSingleFunctions,
+	type INodeExecutionData,
+	type PostReceiveAction,
 } from 'n8n-workflow';
 
-import { readToggle } from '../shared/parameters';
+import { describeValue, readToggle } from '../shared/parameters';
 import { unwrapEnvelope } from '../shared/transport';
 
 interface OffsetPaginatorOptions {
@@ -19,7 +22,7 @@ interface OffsetPaginatorOptions {
  * Build an offset paginator for the empirio list endpoints.
  *
  * Both list endpoints page with `limit` + `offset` and report how far the
- * caller has got: `/surveys` returns a `total`, `/surveys/{id}/responses`
+ * caller has got: `/surveys` returns a `total_count`, `/surveys/{id}/responses`
  * returns `has_more`. Either signal ends the loop, and a short or empty page
  * ends it too, so the paginator terminates even if neither field is present.
  *
@@ -64,8 +67,8 @@ export function getOffsetPaginator({ itemsProperty, pageSize }: OffsetPaginatorO
 
 				if (typeof payload.has_more === 'boolean') {
 					hasMore = hasMore || payload.has_more;
-				} else if (typeof payload.total === 'number') {
-					hasMore = hasMore || collected.length < payload.total;
+				} else if (typeof payload.total_count === 'number') {
+					hasMore = hasMore || collected.length < payload.total_count;
 				} else {
 					hasMore = hasMore || items.length === pageSize;
 				}
@@ -75,3 +78,26 @@ export function getOffsetPaginator({ itemsProperty, pageSize }: OffsetPaginatorO
 		return collected;
 	};
 }
+
+/** Read the Limit field, refusing a value that is not a positive whole number. */
+function readLimit(context: IExecuteSingleFunctions): number {
+	const raw = context.getNodeParameter('limit', 50);
+	const value = typeof raw === 'string' ? Number(raw) : raw;
+	if (typeof value === 'number' && Number.isInteger(value) && value >= 1) return value;
+
+	throw new NodeOperationError(context.getNode(), 'Limit is not a positive whole number', {
+		message: `"Limit" has to be a whole number from 1, not ${describeValue(raw)}`,
+	});
+}
+
+/**
+ * Keep the first Limit items of a list the API returns whole, unless Return
+ * All is on. For the lists that have no paging of their own, such as folders.
+ */
+export const limitUnlessReturnAll: PostReceiveAction = async function (
+	this: IExecuteSingleFunctions,
+	items: INodeExecutionData[],
+): Promise<INodeExecutionData[]> {
+	if (readToggle(this, 'returnAll', 'Return All')) return items;
+	return items.slice(0, readLimit(this));
+};

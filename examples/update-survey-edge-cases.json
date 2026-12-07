@@ -39,14 +39,13 @@
         "resource": "survey",
         "operation": "create",
         "mode": "manual",
-        "title": "=02 — Update Survey — Fehler und Wiederholungen — {{$execution.id}}",
         "questionInput": "builder",
         "questionsBuilder": {
           "question": [
             {
               "type": "single-choice",
               "question": "Contact channel?",
-              "answerOptions": {
+              "options": {
                 "entry": [
                   {
                     "label": "Email"
@@ -97,8 +96,15 @@
           ]
         },
         "additionalFields": {
-          "multiLanguageEnabled": true,
-          "additionalLocales": "de-DE"
+          "settings": {
+            "general": {
+              "title": "=02 — Update Survey — Fehler und Wiederholungen — {{$execution.id}}"
+            },
+            "language": {
+              "multiLanguageEnabled": true,
+              "additionalLocales": "de-DE"
+            }
+          }
         }
       }
     },
@@ -168,10 +174,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "optionChanges": {
+        "optionOperations": {
           "change": [
             {
-              "edit": "reorder",
+              "op": "reorder",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "order": "={{ [$('Read baseline').first().json.draft.questions[0].options[0].option_id] }}"
             }
@@ -272,10 +278,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "optionChanges": {
+        "optionOperations": {
           "change": [
             {
-              "edit": "reorder",
+              "op": "reorder",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "order": "={{ [$('Read baseline').first().json.draft.questions[0].options[0].option_id,$('Read baseline').first().json.draft.questions[0].options[0].option_id] }}"
             }
@@ -376,10 +382,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "questionChanges": {
+        "questionOperations": {
           "change": [
             {
-              "edit": "reorder",
+              "op": "reorder",
               "order": "={{ [$('Read baseline').first().json.draft.questions[0].question_id] }}"
             }
           ]
@@ -479,10 +485,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "questionChanges": {
+        "questionOperations": {
           "change": [
             {
-              "edit": "update",
+              "op": "update",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "updateFields": {
                 "question": "MUST NOT PERSIST"
@@ -490,10 +496,10 @@
             }
           ]
         },
-        "optionChanges": {
+        "optionOperations": {
           "change": [
             {
-              "edit": "rename",
+              "op": "rename",
               "questionId": "={{ $('Read baseline').first().json.draft.questions[0].question_id }}",
               "optionId": "opt_missing",
               "label": "MUST NOT PERSIST"
@@ -595,15 +601,15 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "logicChanges": {
+        "logicRuleOperations": {
           "change": [
             {
-              "edit": "update",
+              "op": "update",
               "ruleId": "rule_missing",
               "ruleFields": [
                 "action"
               ],
-              "ruleAction": "skip-to",
+              "action": "skip-to",
               "targetQuestionId": "={{ '' }}"
             }
           ]
@@ -703,10 +709,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "questionChanges": {
+        "questionOperations": {
           "change": [
             {
-              "edit": "add",
+              "op": "add",
               "type": "text",
               "question": "Added exactly once"
             }
@@ -748,10 +754,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "questionChanges": {
+        "questionOperations": {
           "change": [
             {
-              "edit": "add",
+              "op": "add",
               "type": "text",
               "question": "Added exactly once"
             }
@@ -839,10 +845,10 @@
         },
         "mode": "manual",
         "editInput": "builder",
-        "questionChanges": {
+        "questionOperations": {
           "change": [
             {
-              "edit": "add",
+              "op": "add",
               "type": "text",
               "question": "MUST NOT PERSIST"
             }

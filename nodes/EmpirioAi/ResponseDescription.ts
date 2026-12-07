@@ -1,17 +1,21 @@
 import type { INodeProperties } from 'n8n-workflow';
 
+import { instantRouting } from '../shared/parameters';
+import { analyticsOptions } from './AnalyticsFilters';
+import { answerFiltersField, setAnswerFiltersIntoQuery } from './AnswerFilters';
+
 import {
-	flattenAggregatesEnvelope,
-	parseJsonIntoBody,
-	rejectAscendingWithIncomplete,
-	requireDeleteAllConfirmation,
+	rejectIncompatibleListOptions,
 	requireFormatOfThisExport,
+	setAnswerFiltersIntoBody,
 	requireSurveyId,
 	setDeleteResponseIds,
 	setDeleteRowNumbers,
 	setIdempotencyKey,
 } from './GenericFunctions';
 import { getOffsetPaginator } from './Pagination';
+import { attachDownloadedFile, responseFileFields, setExportFilesQuery } from './ResponseFiles';
+import { responseFiltersField } from './ResponseMetadata';
 import { surveyLocator } from './SurveyLocator';
 
 /** Every successful REST v1 payload sits under `data`. */
@@ -40,12 +44,7 @@ export const responseOperations: INodeProperties[] = [
 						url: '=/surveys/{{$parameter.surveyId}}/responses',
 					},
 					send: {
-						preSend: [
-							requireDeleteAllConfirmation,
-							setDeleteResponseIds,
-							setDeleteRowNumbers,
-							setIdempotencyKey,
-						],
+						preSend: [setDeleteResponseIds, setDeleteRowNumbers, setIdempotencyKey],
 					},
 					output: unwrapData,
 				},
@@ -61,8 +60,30 @@ export const responseOperations: INodeProperties[] = [
 						method: 'POST',
 						url: '=/surveys/{{$parameter.surveyId}}/responses/export/charts',
 					},
-					send: { preSend: [requireFormatOfThisExport, setIdempotencyKey] },
+					send: {
+						preSend: [requireFormatOfThisExport, setAnswerFiltersIntoBody, setIdempotencyKey],
+					},
 					output: unwrapData,
+				},
+			},
+			{
+				name: 'Export Files',
+				value: 'exportFiles',
+				action: 'Export uploaded files',
+				description:
+					'Get one file a participant uploaded, as binary data, or every uploaded file of the survey as ZIP download links',
+				routing: {
+					request: {
+						method: 'GET',
+						url: '=/surveys/{{$parameter.surveyId}}/responses/export/files',
+					},
+					send: { preSend: [setExportFilesQuery] },
+					output: {
+						postReceive: [
+							{ type: 'rootProperty', properties: { property: 'data' } },
+							attachDownloadedFile,
+						],
+					},
 				},
 			},
 			{
@@ -75,7 +96,9 @@ export const responseOperations: INodeProperties[] = [
 						method: 'POST',
 						url: '=/surveys/{{$parameter.surveyId}}/responses/export/responses',
 					},
-					send: { preSend: [requireFormatOfThisExport, setIdempotencyKey] },
+					send: {
+						preSend: [requireFormatOfThisExport, setAnswerFiltersIntoBody, setIdempotencyKey],
+					},
 					output: unwrapData,
 				},
 			},
@@ -84,38 +107,30 @@ export const responseOperations: INodeProperties[] = [
 				value: 'getAggregates',
 				action: 'Get response aggregates',
 				description:
-					'Retrieve sparse per-question answer buckets, omitting zero-count values. Percentages use respondents, so multi-select percentages can exceed 100%; totalSelections reports selections.',
+					'Retrieve sparse per-question answer buckets, omitting zero-count values, as the API answers them: aggregates (response_count, questions), groups and unresolved_question_ids. Percentages use respondents, so multi-select percentages can exceed 100%; selection_count reports selections.',
 				routing: {
 					request: {
 						method: 'GET',
 						url: '=/surveys/{{$parameter.surveyId}}/responses/aggregates',
 					},
-					// Unwrapped only to the envelope root, then flattened. The payload
-					// carries `unresolved_question_ids` next to `aggregates`, and that is
-					// the field the contract tells callers to check before reading a
-					// missing question as "no answers" \u2014 a `data.aggregates` root dropped
-					// it silently. See `flattenAggregatesEnvelope`.
-					output: {
-						postReceive: [
-							{ type: 'rootProperty', properties: { property: 'data' } },
-							flattenAggregatesEnvelope,
-						],
-					},
+					// The whole payload: `unresolved_question_ids` beside `aggregates` is
+					// what tells a question the published survey lacks from one with no
+					// answers, and `groups` holds the grouped blocks.
+					output: unwrapData,
 				},
 			},
 			{
 				name: 'Get Crosstab',
 				value: 'getCrosstab',
 				action: 'Get response crosstab',
-				description: 'Cross-tabulate the answers of two non-matrix questions',
+				description:
+					'Cross-tabulate the answers of two non-matrix questions, as the API answers it: crosstab with row_question, column_question, matrix and truncated',
 				routing: {
 					request: {
 						method: 'GET',
 						url: '=/surveys/{{$parameter.surveyId}}/responses/crosstab',
 					},
-					output: {
-						postReceive: [{ type: 'rootProperty', properties: { property: 'data.crosstab' } }],
-					},
+					output: unwrapData,
 				},
 			},
 			{
@@ -126,7 +141,7 @@ export const responseOperations: INodeProperties[] = [
 				description: 'Retrieve a list of participations with their answers',
 				routing: {
 					request: { method: 'GET', url: '=/surveys/{{$parameter.surveyId}}/responses' },
-					send: { paginate: true, preSend: [rejectAscendingWithIncomplete] },
+					send: { paginate: true, preSend: [rejectIncompatibleListOptions] },
 					operations: {
 						pagination: getOffsetPaginator({ itemsProperty: 'responses', pageSize: 1000 }),
 					},
@@ -146,12 +161,14 @@ export const responseFields: INodeProperties[] = [
 		description: 'The survey whose responses to work with',
 	},
 
+	...responseFileFields,
+
 	/* -------------------------------------------------------------------- */
 	/*                            response:delete                           */
 	/* -------------------------------------------------------------------- */
 	{
 		displayName: 'Delete Mode',
-		name: 'deleteMode',
+		name: 'selection',
 		type: 'options',
 		options: [
 			{
@@ -183,13 +200,12 @@ export const responseFields: INodeProperties[] = [
 		// unfiltered/unfiltered one, so refusing it would refuse correct
 		// workflows on the one irreversible operation in the package.
 		default: 'ids',
-		// Same reasoning as "Confirm Delete All" below, one field earlier, and the
-		// same limit: this keeps the mode from being computed in the editor, not
-		// from being offered to a model. An expression stored here used to reach
+		// This keeps the mode from being computed in the editor, not from being
+		// offered to a model. An expression stored here used to reach
 		// the wire past both safeguards; `readDeleteMode` is what refuses it now.
 		noDataExpression: true,
 		displayOptions: { show: { resource: ['response'], operation: ['delete'] } },
-		routing: { send: { type: 'body', property: 'mode' } },
+		routing: { send: { type: 'body', property: 'selection' } },
 		description:
 			'How to name the responses to delete. "Response IDs" is the default and the one to keep: a `response_id` names one participation for its whole life, so a delete that is retried removes the same responses again and nothing else \u2014 an ID whose response is already gone is reported back rather than skipped past. A row number is a rank resolved against the responses the filters select at the moment of the call, so a response arriving between your Get Many and your delete shifts every rank by one, and a filter that differs from the one the numbers were read under renumbers the whole list \u2014 "row 1" is then somebody else in both cases, deleted with a `200`.',
 	},
@@ -201,7 +217,7 @@ export const responseFields: INodeProperties[] = [
 		required: true,
 		placeholder: 'e.g. resp_wjTx0wZNwvjATA2vqQHpuA, part_jSh1yYC83FWbZ5by4cz4bg',
 		displayOptions: {
-			show: { resource: ['response'], operation: ['delete'], deleteMode: ['ids'] },
+			show: { resource: ['response'], operation: ['delete'], selection: ['ids'] },
 		},
 		description:
 			'The `response_id` values of the responses to delete, separated by commas. The trigger emits one on every delivery, and so does every row of Get Many, so a trigger can hand this field its value directly. A maximum of 1000 fit in one request. IDs that name no response in this survey come back under `unresolved_response_ids` and the rest are still deleted; IDs whose response was already deleted come back under `already_deleted_response_ids`, and a re-run in which every ID was already gone answers `deleted_count: 0`, which is what makes this the selector that is safe to retry.',
@@ -214,10 +230,10 @@ export const responseFields: INodeProperties[] = [
 		required: true,
 		placeholder: 'e.g. 3, 7, 12',
 		displayOptions: {
-			show: { resource: ['response'], operation: ['delete'], deleteMode: ['rows'] },
+			show: { resource: ['response'], operation: ['delete'], selection: ['rows'] },
 		},
 		description:
-			'The `row_no` values of the responses to delete, separated by commas. Get Many returns them. Ranks count from 1, newest first, and a maximum of 1000 fit in one request. Rows that match nothing come back under `unresolved_row_numbers`. A rank is a position inside a *filtered* set and it is resolved when the delete runs, not when you read it: set the Filters below to the ones the Get Many that produced these numbers used, or its "row 1" and this node\u2019s "row 1" are two different participations and the delete reports success anyway. All three change what a rank names \u2014 there is no safe one to leave off \u2014 while sort order does not affect ranks at all. A response submitted in between shifts every rank as well, so a retry of this request deletes different responses. When the numbers come from a previous node, switch Delete Mode back to "Response IDs" — where the node starts, and where an unattended workflow belongs: the same Get Many row carries a `response_id`, and an ID means the same participation under every filter.',
+			'The `row_number` values of the responses to delete, separated by commas. Get Many returns them. Ranks count from 1, newest first, and a maximum of 1000 fit in one request. Rows that match nothing come back under `unresolved_row_numbers`. A rank is a position inside a *filtered* set and it is resolved when the delete runs, not when you read it: set the Filters below to the ones the Get Many that produced these numbers used, or its "row 1" and this node\u2019s "row 1" are two different participations and the delete reports success anyway. All three change what a rank names \u2014 there is no safe one to leave off \u2014 while sort order does not affect ranks at all. A response submitted in between shifts every rank as well, so a retry of this request deletes different responses. When the numbers come from a previous node, switch Delete Mode back to "Response IDs" — where the node starts, and where an unattended workflow belongs: the same Get Many row carries a `response_id`, and an ID means the same participation under every filter.',
 	},
 	{
 		// A rank is only meaningful together with the set it was read from, and
@@ -237,19 +253,19 @@ export const responseFields: INodeProperties[] = [
 		// answer: the mode that needs a warning is no longer the mode an author
 		// lands on without choosing it.
 		displayName:
-			'A row number is a rank <b>inside the filtered set</b>. If these numbers come from a Get Many that had <b>Date From</b>, <b>Date To</b> or <b>Include Incomplete Participations</b> set, repeat every one of those values under Filters below: all three change what a rank names, so without them the rank means a different participation here than it did there and the delete still reports success. (Order is the one Get Many setting that does not affect ranks.) You chose this mode over the node&apos;s own default: numbers taken from a previous node are safer sent as Delete Mode "Response IDs", where the node started, because every Get Many row carries a <code>response_id</code> beside its <code>row_no</code> and an ID needs no filters to keep its meaning.',
+			'A row number is a rank <b>inside the filtered set</b>. If these numbers come from a Get Many that had <b>Date From</b>, <b>Date To</b> or <b>Include Incomplete Participations</b> set, repeat every one of those values under Filters below: all three change what a rank names, so without them the rank means a different participation here than it did there and the delete still reports success. (Order is the one Get Many setting that does not affect ranks.) You chose this mode over the node&apos;s own default: numbers taken from a previous node are safer sent as Delete Mode "Response IDs", where the node started, because every Get Many row carries a <code>response_id</code> beside its <code>row_number</code> and an ID needs no filters to keep its meaning.',
 		name: 'rowNumbersFilterNotice',
 		type: 'notice',
 		default: '',
 		displayOptions: {
-			show: { resource: ['response'], operation: ['delete'], deleteMode: ['rows'] },
+			show: { resource: ['response'], operation: ['delete'], selection: ['rows'] },
 		},
 	},
 	{
 		// These three narrow the ranked view the row numbers are resolved
 		// against, so `rows` is the only mode that has a use for them: the API
 		// forwards them on that path alone, an id names its participation
-		// whatever a filter would have said, and `mode: "all"` has no selection
+		// whatever a filter would have said, and `selection: "all"` has no selection
 		// to narrow and refuses every one of them with a 400 \u2014 including
 		// "Include Incomplete Participations" left switched *off*, because a
 		// collection entry the author adds is sent at its own default. They were
@@ -262,7 +278,7 @@ export const responseFields: INodeProperties[] = [
 		// could not renumber, reasoning that ranks count newest-first so trimming
 		// the old end preserves them. That is true of the submitted responses and
 		// false of the list: incomplete participations rank *after* every
-		// response (`user-data/index.ts`, `pageRows = [...responseRows,
+		// response (`user-data/mcp-participations.ts`, `pageRows = [...responseRows,
 		// ...progressRows]`), so their rank counts the responses in front of
 		// them, and Date From changes that count. Measured on six responses and
 		// two incomplete participations: a Date From moved both incomplete rows
@@ -279,7 +295,7 @@ export const responseFields: INodeProperties[] = [
 		placeholder: 'Add filter',
 		default: {},
 		displayOptions: {
-			show: { resource: ['response'], operation: ['delete'], deleteMode: ['rows'] },
+			show: { resource: ['response'], operation: ['delete'], selection: ['rows'] },
 		},
 		options: [
 			{
@@ -287,7 +303,7 @@ export const responseFields: INodeProperties[] = [
 				name: 'dateFrom',
 				type: 'dateTime',
 				default: '',
-				routing: { send: { type: 'body', property: 'date_from' } },
+				routing: instantRouting('deleteOptions.dateFrom', 'body', 'date_from', 'Date From'),
 				description:
 					'Rank the row numbers within the responses submitted at or after this moment. Set it to the Date From of the Get Many the numbers came from: leaving it off is not the harmless overshoot it looks like. Incomplete participations rank after every response, so their rank counts how many responses are in front of them, and this filter changes that count — measured, with Include Incomplete Participations on, moving two of them from rows 7 and 8 to rows 3 and 4. A delete that repeats Include Incomplete Participations but not this filter then resolves "row 3" against the longer list and answers `200 deleted_count: 1` on a response that was never in yours.',
 			},
@@ -296,7 +312,7 @@ export const responseFields: INodeProperties[] = [
 				name: 'dateTo',
 				type: 'dateTime',
 				default: '',
-				routing: { send: { type: 'body', property: 'date_to' } },
+				routing: instantRouting('deleteOptions.dateTo', 'body', 'date_to', 'Date To'),
 				description:
 					'Rank the row numbers within the responses submitted at or before this moment. Set it to the Date To of the Get Many the numbers came from: ranks count newest-first, so trimming the new end moves every row up and renumbers the whole list. Leave it empty here against a Date To there and "row 1" is the newest response in the survey rather than the newest one you listed, deleted with a `200`.',
 			},
@@ -311,33 +327,6 @@ export const responseFields: INodeProperties[] = [
 			},
 		],
 	},
-	{
-		displayName: 'Confirm Delete All',
-		name: 'confirmDeleteAll',
-		type: 'boolean',
-		default: false,
-		// `noDataExpression` removes the expression editor from this field, and
-		// with it the "let the model define this parameter" affordance the editor
-		// offers alongside it. What it does **not** do is stop an AI agent: a
-		// workflow whose stored parameter already holds `={{ $fromAI(...) }}` is
-		// still published to the model with `confirmDeleteAll` in its tool schema,
-		// and a `tools/call` supplying `true` was measured putting a real
-		// delete-all on the wire. The runtime guard is the safeguard; this only
-		// keeps the toggle from being *computed*, for which there is no legitimate
-		// reason.
-		//
-		// It also earns its place by failing loudly: because n8n hands a parameter
-		// that disallows expressions back unevaluated, a stored expression arrives
-		// as literal text — which `requireDeleteAllConfirmation` now refuses by
-		// name instead of reading for truthiness.
-		noDataExpression: true,
-		displayOptions: {
-			show: { resource: ['response'], operation: ['delete'], deleteMode: ['all'] },
-		},
-		description:
-			'Whether to allow deleting every response of this survey. There is no undo. The request is refused unless this is switched on in the node — only a real `true` allows it, and anything else, including an expression, is refused by name. Note that a workflow can still hand this parameter to an AI agent; see the README.',
-	},
-
 	/* -------------------------------------------------------------------- */
 	/*                            response:getAll                           */
 	/* -------------------------------------------------------------------- */
@@ -374,7 +363,7 @@ export const responseFields: INodeProperties[] = [
 				name: 'dateFrom',
 				type: 'dateTime',
 				default: '',
-				routing: { send: { type: 'query', property: 'date_from' } },
+				routing: instantRouting('options.dateFrom', 'query', 'date_from', 'Date From'),
 				description: 'Only return responses submitted at or after this moment',
 			},
 			{
@@ -382,7 +371,7 @@ export const responseFields: INodeProperties[] = [
 				name: 'dateTo',
 				type: 'dateTime',
 				default: '',
-				routing: { send: { type: 'query', property: 'date_to' } },
+				routing: instantRouting('options.dateTo', 'query', 'date_to', 'Date To'),
 				description: 'Only return responses submitted at or before this moment',
 			},
 			{
@@ -394,7 +383,7 @@ export const responseFields: INodeProperties[] = [
 					send: { type: 'query', property: 'include_incomplete_participations' },
 				},
 				description:
-					'Whether to include participations that were started but never submitted. Cannot be combined with Order "Ascending".',
+					'Whether to include participations that were started but never submitted. Cannot be combined with Order "Ascending" or with Sort By.',
 			},
 			{
 				displayName: 'Order',
@@ -405,18 +394,59 @@ export const responseFields: INodeProperties[] = [
 					{ name: 'Descending', value: 'desc' },
 				],
 				default: 'desc',
-				routing: { send: { type: 'query', property: 'order' } },
+				routing: {
+					send: {
+						type: 'query',
+						property: 'order',
+						value: '={{$parameter.options.sortBy ? undefined : $value}}',
+					},
+				},
 				description:
-					'Sort direction of the returned responses. "Ascending" cannot be combined with Include Incomplete Participations — the API refuses that pair. Row numbers stay newest-first under either order.',
+					'Sort direction of the returned responses, ignored while Sort By is set. "Ascending" cannot be combined with Include Incomplete Participations — the API refuses that pair. Row numbers are the newest-first rank under either order; with Response Filters or Sort By they are null, so use response_id.',
 			},
 			{
 				displayName: 'Since',
 				name: 'since',
 				type: 'dateTime',
 				default: '',
-				routing: { send: { type: 'query', property: 'since' } },
+				// The API takes no bare date here, only a date and time with an offset.
+				routing: instantRouting('options.since', 'query', 'since', 'Since', { dates: false }),
 				description:
 					'Only return responses submitted strictly after this moment. Use it to poll for new responses.',
+			},
+			{
+				displayName: 'Sort By',
+				name: 'sortBy',
+				type: 'options',
+				default: '',
+				options: [
+					{ name: 'Submission Time', value: '' },
+					{ name: 'Score', value: 'score' },
+					{ name: 'Passed', value: 'passed' },
+				],
+				routing: {
+					send: { type: 'query', property: 'sort_by', value: '={{$value || undefined}}' },
+				},
+				description:
+					'Sort by quiz score or pass result. Cannot be combined with Include Incomplete Participations. Row numbers are null with quiz sorting, so use response_id.',
+			},
+			{
+				displayName: 'Sort Direction',
+				name: 'sortDirection',
+				type: 'options',
+				default: 'desc',
+				options: [
+					{ name: 'Ascending', value: 'asc' },
+					{ name: 'Descending', value: 'desc' },
+				],
+				routing: {
+					send: {
+						type: 'query',
+						property: 'sort_direction',
+						value: '={{$parameter.options.sortBy ? $value : undefined}}',
+					},
+				},
+				description: 'Direction when sorting by score or pass result',
 			},
 		],
 	},
@@ -432,11 +462,15 @@ export const responseFields: INodeProperties[] = [
 		default: {},
 		displayOptions: { show: { resource: ['response'], operation: ['getAggregates'] } },
 		options: [
+			...analyticsOptions('getAggregates'),
 			{
 				displayName: 'Question Names or IDs',
 				name: 'questionIds',
 				type: 'multiOptions',
-				typeOptions: { loadOptionsDependsOn: ['surveyId'], loadOptionsMethod: 'getQuestions' },
+				typeOptions: {
+					loadOptionsDependsOn: ['surveyId.value'],
+					loadOptionsMethod: 'getQuestions',
+				},
 				default: [],
 				routing: { send: { type: 'query', property: 'question_ids' } },
 				description:
@@ -450,28 +484,60 @@ export const responseFields: INodeProperties[] = [
 	/* -------------------------------------------------------------------- */
 	{
 		displayName: 'Row Question Name or ID',
-		name: 'questionX',
+		name: 'rowQuestionId',
 		type: 'options',
-		typeOptions: { loadOptionsDependsOn: ['surveyId'], loadOptionsMethod: 'getQuestions' },
+		typeOptions: { loadOptionsDependsOn: ['surveyId.value'], loadOptionsMethod: 'getQuestions' },
 		default: '',
 		required: true,
 		displayOptions: { show: { resource: ['response'], operation: ['getCrosstab'] } },
-		routing: { send: { type: 'query', property: 'question_x' } },
+		routing: { send: { type: 'query', property: 'row_question_id' } },
 		description:
 			'Non-matrix question whose answers form the rows. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 	},
 	{
 		displayName: 'Column Question Name or ID',
-		name: 'questionY',
+		name: 'columnQuestionId',
 		type: 'options',
-		typeOptions: { loadOptionsDependsOn: ['surveyId'], loadOptionsMethod: 'getQuestions' },
+		typeOptions: { loadOptionsDependsOn: ['surveyId.value'], loadOptionsMethod: 'getQuestions' },
 		default: '',
 		required: true,
 		displayOptions: { show: { resource: ['response'], operation: ['getCrosstab'] } },
-		routing: { send: { type: 'query', property: 'question_y' } },
+		routing: { send: { type: 'query', property: 'column_question_id' } },
 		description:
 			'Non-matrix question whose answers form the columns. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 	},
+
+	/* -------------------------------------------------------------------- */
+	/*        response:exportCharts / response:exportResponses filters       */
+	/* -------------------------------------------------------------------- */
+	// The exports build `answer_filters` in their operation's preSend
+	// (`setAnswerFiltersIntoBody`), so this copy carries no routing.
+	answerFiltersField(
+		{ show: { resource: ['response'], operation: ['exportCharts', 'exportResponses'] } },
+		'Restrict the export to responses that answered particular questions in particular ways \u2014 the same filters the results view offers, and the only way to export a segment. Filters combine, so each row narrows the export further. At most 200 rows; add none to export everything.',
+	),
+	{
+		// Get Aggregates is a GET, so its rows travel on the query string as one
+		// JSON array. The field carries the preSend, keeping the operation free of
+		// any (a read sends no idempotency key and needs no operation preSend).
+		...answerFiltersField(
+			{ show: { resource: ['response'], operation: ['getAggregates'] } },
+			'Count only responses that answered particular questions in particular ways, or answered or skipped them. Filters combine. At most 200 rows.',
+		),
+		routing: { send: { preSend: [setAnswerFiltersIntoQuery] } },
+	},
+
+	/* -------------------------------------------------------------------- */
+	/*                 Response Filters (live session, quiz, URL)            */
+	/* -------------------------------------------------------------------- */
+	responseFiltersField(
+		{ show: { resource: ['response'], operation: ['getAll', 'getAggregates', 'getCrosstab'] } },
+		'query',
+	),
+	responseFiltersField(
+		{ show: { resource: ['response'], operation: ['exportCharts', 'exportResponses'] } },
+		'body',
+	),
 
 	/* -------------------------------------------------------------------- */
 	/*                 response:exportCharts / response:exportResponses      */
@@ -547,32 +613,11 @@ export const responseFields: INodeProperties[] = [
 		},
 		options: [
 			{
-				displayName: 'Answer Filters',
-				name: 'answerFilters',
-				type: 'json',
-				default: '',
-				placeholder: '[{ "question_id": "q_…", "answer": "opt_…" }]',
-				routing: {
-					send: {
-						preSend: [
-							parseJsonIntoBody(
-								'options.answerFilters',
-								'answer_filters',
-								'Answer Filters',
-								'array',
-							),
-						],
-					},
-				},
-				description:
-					'Restrict the export to responses that answered particular questions in particular ways \u2014 the same filters the results view offers, and the only way to export a segment. Each entry is `{ "question_id": …, "answer": … }`, and only those two keys; `answer` is a single value or an array, matching the question type. Take question IDs from Survey: Get under `published.questions` and option IDs from Response: Get Aggregates, whose buckets carry `optionId`. At most 100 entries. An empty list asks for no filtering and is refused rather than sent \u2014 remove the field to export everything.',
-			},
-			{
 				displayName: 'Date From',
 				name: 'dateFrom',
 				type: 'dateTime',
 				default: '',
-				routing: { send: { type: 'body', property: 'date_from' } },
+				routing: instantRouting('options.dateFrom', 'body', 'date_from', 'Date From'),
 				description: 'Only export responses submitted at or after this moment',
 			},
 			{
@@ -580,7 +625,7 @@ export const responseFields: INodeProperties[] = [
 				name: 'dateTo',
 				type: 'dateTime',
 				default: '',
-				routing: { send: { type: 'body', property: 'date_to' } },
+				routing: instantRouting('options.dateTo', 'body', 'date_to', 'Date To'),
 				description: 'Only export responses submitted at or before this moment',
 			},
 			{
@@ -594,20 +639,27 @@ export const responseFields: INodeProperties[] = [
 				description: 'Whether to include participations that were started but never submitted',
 			},
 			{
-				displayName: 'Time Zone',
+				displayName: 'Time Zone Name or ID',
 				name: 'timeZone',
-				type: 'string',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getTimeZones' },
+				// Responses only: the chart export accepts `time_zone` for parity and
+				// renders without reading it, so offering it there changed nothing.
+				displayOptions: { show: { '/operation': ['exportResponses'] } },
 				default: '',
-				placeholder: 'e.g. Europe/Berlin',
-				routing: { send: { type: 'body', property: 'time_zone' } },
-				description: 'IANA time zone used for the exported date and time fields',
+				routing: {
+					send: { type: 'body', property: 'time_zone', value: '={{ $value || undefined }}' },
+				},
+				description:
+					'The time zone of the exported date and time fields. Defaults to UTC. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 			},
 		],
 	},
 	{
 		displayName: 'Idempotency Key',
 		name: 'idempotencyKey',
-		// Retain saved values without exposing a technical input in the editor.
+		// The contract's `idempotency_key`, without an editor control: a stored value
+		// (imported workflow, `$fromAI`) is sent, otherwise one is derived. See Idempotency.ts.
 		type: 'hidden',
 		default: '',
 		displayOptions: {

@@ -16,15 +16,15 @@
  *   EMPIRIO_LIVE_KEY=sk_local_… EMPIRIO_LIVE_SURVEY=<uuid> \
  *   npx vitest run test/live-platform.test.ts
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
-import type { PreSendAction } from 'n8n-workflow';
+import { sleep, type IHttpRequestOptions, type INodeProperties, type PreSendAction } from 'n8n-workflow';
 
 import { EmpirioAi } from '../nodes/EmpirioAi/EmpirioAi.node';
 import { getQuestions } from '../nodes/EmpirioAi/QuestionOptions';
 import { parseJsonIntoBody } from '../nodes/EmpirioAi/GenericFunctions';
-import { resolveRequest } from './helpers';
+import { createMockContext, resolveRequest } from './helpers';
 
 // Through `import.meta.env`, not `process.env`. The node-cli lint applies its
 // n8n-Cloud rules to every `.ts` in the package, tests included, and both the
@@ -40,8 +40,15 @@ const SURVEY_ID = liveEnv.EMPIRIO_LIVE_SURVEY;
 const live = Boolean(BASE && KEY && SURVEY_ID);
 
 const { properties } = new EmpirioAi().description;
+let nextWriteAt = 0;
 
 async function send(method: string, url: string, body?: unknown) {
+	// Keep headroom under the account's 20 writes/minute for fixture setup and
+	// the trigger lifecycle. A throttled response must fail, never count as coverage.
+	if (method !== 'GET') {
+		await sleep(Math.max(0, nextWriteAt - Date.now()));
+		nextWriteAt = Date.now() + 4000;
+	}
 	const res = await fetch(`${BASE}/rest/v1${url}`, {
 		method,
 		headers: {
@@ -52,11 +59,18 @@ async function send(method: string, url: string, body?: unknown) {
 		},
 		body: body === undefined ? undefined : JSON.stringify(body),
 	});
-	return (await res.json()) as {
+	const payload = (await res.json()) as {
 		ok?: boolean;
 		data?: Record<string, unknown>;
-		error?: { message?: string };
+		error?: { code?: string; message?: string };
 	};
+	expect([200, 400], `${method} ${url}: HTTP ${res.status}`).toContain(res.status);
+	expect(payload.ok).toBe(res.status === 200);
+	if (res.status === 400) expect(payload.error?.code).toBe('validation_error');
+	expect(payload.error?.message ?? '').not.toMatch(
+		/unrecognized (?:key|field)|unknown (?:key|field)/i,
+	);
+	return payload;
 }
 
 /** Run one field's `preSend` the way n8n does, and return the body it built. */
@@ -162,74 +176,137 @@ describe.skipIf(!live)('the node speaks the vocabulary the running API accepts',
 		);
 		const options = (updateFields?.options ?? []) as Array<Record<string, unknown>>;
 
-		// A sample per field, shaped so the routing runs. The value never has to be
-		// *valid* — the sweep is about the key, and the API is asked with a value it
-		// refuses on type — but a `preSend` will not write anything for a blank.
+		// Nonblank samples exercise every route. Some references
+		// are intentionally nonexistent: a domain validation refusal still proves
+		// the key was recognized, while transport/auth/schema-key errors must fail.
+		// Keep Current, which shows both the quiz and the live options.
+		const mode = {
+			surveyMode: '',
+			quiz: {
+				timeLimitSeconds: 'none',
+				reveal: 'end',
+				showScore: false,
+				passThreshold: 50,
+				passedText: 'local',
+				failedText: 'local',
+			},
+			live: {
+				durationSeconds: 'none',
+				showRoomCode: false,
+				presentationBeforeParticipation: false,
+				presentationAfterParticipation: false,
+			},
+		};
+		const participation = {
+			schedule: { startAt: 'null', endAt: 'null' },
+			responseLimit: { enabled: true, maxResponses: 20, closedText: 'local' },
+			oncePerBrowser: { enabled: false },
+		};
+		const notifications = {
+			newResponse: { enabled: true, frequency: 'daily', recipientUserIds: [] },
+			confirmation: { enabled: true, subject: 'local', body: 'local' },
+		};
+		const urlParams = {
+			incoming: { parameters: { parameter: [{ name: 'source' }] } },
+			outgoing: {
+				action: 'redirect',
+				delaySeconds: 3,
+				parameters: { parameter: [{ name: 'source', source: 'url_param', urlParameter: 'source' }] },
+			},
+		};
 		const SAMPLES: Record<string, unknown> = {
-			description: 'x',
-			displayMode: 'all',
-			endPage: { title: 'x' },
-			logicRuleOperations: '[{"op":"delete","rule_id":"r"}]',
-			logoUrl: 'a/b/c.png',
-			optionOperations: '[{"op":"delete","question_id":"q","option_id":"o"}]',
-			primaryColor: '#0EA5E9',
-			questionOperations: '[{"op":"delete","question_id":"q"}]',
-			scheduleEnd: 'not-an-instant',
-			scheduleStart: 'not-an-instant',
-			settings: { showProgress: true },
-			template: 'forest',
-			title: 'x',
-			translations: '{"metadata":{"en-US":{"title":"x"}}}',
 			welcomePage: { title: 'x' },
+			questionOperations: '[{"op":"delete","question_id":"q"}]',
+			optionOperations: '[{"op":"delete","question_id":"q","option_id":"o"}]',
+			endPage: { title: 'x', settings: { showTitle: true, buttonAction: 'redirect', redirectDelaySeconds: 3 } },
+			appearance: {
+				branding: { logoUrl: 'null', hideBranding: false, primaryColor: '#0EA5E9' },
+				template: 'modern',
+				displayMode: 'pages',
+				additionalOptions: { showProgress: false, showQuestionNumbers: false },
+			},
+			logicRuleOperations: '[{"op":"delete","rule_id":"r"}]',
+			settings: {
+				mode,
+				general: { title: 'local', autoAdvance: false },
+				participation,
+				language: { masterLocale: 'en-US', multiLanguageEnabled: false, additionalLocales: 'de-DE' },
+				notifications,
+				urlParams,
+			},
+			translations: '{"metadata":{"en-US":{"title":"x"}}}',
+			share: {},
 		};
 
 		// The body is *built*, not guessed. Deriving keys from `routing.send.property`
 		// missed two whole classes: a `preSend` that writes the body directly
-		// contributes no name at all — `setLogoUrlIntoBody` writes `design.logo_url`
-		// and would have gone unswept, which is exactly the field this changeset
-		// added — and a dotted property was only ever checked to its first segment,
-		// so a `metadata.descr` slip read as `metadata` and passed.
-		const body: Record<string, unknown> = {};
-		for (const option of options) {
-			const name = option.name as string;
-			const value = SAMPLES[name];
-			expect(value, `no sample for updateFields.${name}`).toBeDefined();
-			const property = option.routing?.send?.property as string | undefined;
-			if (typeof property === 'string') {
-				const path = property.split('.');
-				let cursor = body;
-				for (const segment of path.slice(0, -1)) {
-					cursor[segment] ??= {};
-					cursor = cursor[segment] as Record<string, unknown>;
-				}
-				cursor[path[path.length - 1]] = value;
-				continue;
-			}
-			for (const action of (option.routing?.send?.preSend ?? []) as PreSendAction[]) {
-				const context = {
-					getNodeParameter: (n: string) => (n === `updateFields.${name}` ? value : undefined),
-					getNode: () => ({ name: 'empirio.ai' }),
-				};
-				const out = await action.call(context as never, { body } as never);
-				Object.assign(body, out.body as Record<string, unknown>);
-			}
-		}
-
-		// Every leaf, not every root: `design.logo_url` has to be asked for by its
-		// full path or the misspelling one level in survives the sweep.
-		const leaves: Array<[string, unknown]> = [];
+		// contributes no name at all — `setLogoUrlIntoBody` writes `appearance.branding.logo_url`
+		// and would have gone unswept — and a dotted property was only ever checked
+		// to its first segment, so a slip in the key after it passed.
+		const leaves = new Map<string, unknown>();
 		const walk = (node: Record<string, unknown>, prefix: string[]) => {
 			for (const [key, value] of Object.entries(node)) {
 				const path = [...prefix, key];
 				if (value && typeof value === 'object' && !Array.isArray(value))
 					walk(value as Record<string, unknown>, path);
-				else leaves.push([path.join('.'), value]);
+				else leaves.set(path.join('.'), value);
 			}
 		};
-		walk(body, []);
+		const { context } = createMockContext({
+			parameters: { mode: 'manual', updateFields: SAMPLES },
+		});
+		const build = async (option: INodeProperties, parameterPath: string[]) => {
+			const send = option.routing?.send;
+			const value = parameterPath.reduce<unknown>(
+				(node, key) => (node as Record<string, unknown> | undefined)?.[key],
+				SAMPLES,
+			);
+			// Each route starts fresh, so no route can overwrite another's keys and
+			// silently remove them from coverage.
+			let request: IHttpRequestOptions = { url: '', body: {} };
+			const property = option.routing?.send?.property as string | undefined;
+			if (send)
+				expect(value, `no sample for updateFields.${parameterPath.join('.')}`).toBeDefined();
+			if (typeof property === 'string') {
+				const path = property.split('.');
+				let cursor = request.body as Record<string, unknown>;
+				for (const segment of path.slice(0, -1)) {
+					cursor[segment] ??= {};
+					cursor = cursor[segment] as Record<string, unknown>;
+				}
+				cursor[path[path.length - 1]] = value;
+			} else
+				for (const action of (send?.preSend ?? []) as PreSendAction[])
+					request = await action.call(context, request);
+			walk(request.body as Record<string, unknown>, []);
+			for (const child of option.options ?? [])
+				if ('displayName' in child)
+					await build(child as INodeProperties, [...parameterPath, child.name]);
+		};
+		for (const option of options)
+			await build(option as unknown as INodeProperties, [option.name as string]);
 		// One leaf per update field at least, and the sections contribute several.
-		expect(leaves.length).toBeGreaterThanOrEqual(options.length);
-		expect(leaves.map(([path]) => path)).toContain('design.logo_url');
+		expect(leaves.size).toBeGreaterThanOrEqual(options.length);
+		for (const path of [
+			'appearance.branding.logo_url',
+			'appearance.branding.primary_color',
+			'appearance.display_mode',
+			'appearance.additional_options.show_progress',
+			'settings.general.title',
+			'settings.participation.schedule.end_at',
+			'settings.participation.once_per_browser.enabled',
+			'settings.language.master_locale',
+			'settings.notifications.new_response.enabled',
+			'settings.notifications.confirmation.subject',
+			'settings.url_params.incoming.parameters',
+			'settings.url_params.outgoing.action',
+			'settings.url_params.outgoing.parameters',
+			'end_page.settings.show_title',
+			'settings.mode.quiz.pass_threshold',
+			'settings.mode.live.presentation_before_participation',
+			'settings.mode.live.presentation_after_participation',
+		])
+			expect(leaves.has(path), `missing routed leaf ${path}`).toBe(true);
 
 		for (const [path, value] of leaves) {
 			const segments = path.split('.');
@@ -245,5 +322,55 @@ describe.skipIf(!live)('the node speaks the vocabulary the running API accepts',
 				'Unrecognized key',
 			);
 		}
+	}, 300_000);
+});
+
+describe('live API response checks', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	it.each([401, 403, 404, 429, 500, 503])(
+		'does not count HTTP %s as vocabulary coverage',
+		async (status) => {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					async () =>
+						new Response(
+							JSON.stringify({
+								ok: false,
+								error: { code: 'request_failed', message: 'Request failed' },
+							}),
+							{ status },
+						),
+				),
+			);
+			await expect(send('GET', '/surveys/test')).rejects.toThrow();
+		},
+	);
+	it.each([
+		[200, { ok: false, error: { code: 'validation_error', message: 'Unexpected failure' } }],
+		[400, { ok: false, error: { code: 'query_error', message: 'Query failed' } }],
+		[
+			400,
+			{
+				ok: false,
+				error: { code: 'validation_error', message: 'Unrecognized fields in appearance.' },
+			},
+		],
+	])('rejects misleading status/envelope pairs %s %j', async (status, payload) => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response(JSON.stringify(payload), { status: status as number })),
+		);
+		await expect(send('GET', '/surveys/test')).rejects.toThrow();
+	});
+	it.each([
+		[200, { ok: true, data: { id: 'test' } }],
+		[400, { ok: false, error: { code: 'validation_error', message: 'rule_id r not found.' } }],
+	])('keeps actual successful or business-validation replies %s', async (status, payload) => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response(JSON.stringify(payload), { status: status as number })),
+		);
+		await expect(send('GET', '/surveys/test')).resolves.toEqual(payload);
 	});
 });

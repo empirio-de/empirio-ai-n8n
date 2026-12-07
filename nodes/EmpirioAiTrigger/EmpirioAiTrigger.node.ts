@@ -23,21 +23,84 @@ interface RegisteredWebhook {
 	endpoint_url: string;
 }
 
-/** Shape of the delivery empirio POSTs to the trigger URL. */
+/**
+ * The delivery fields the Flat Answers output reads. A delivery carries more
+ * (`event`, `survey_title`, the survey-mode metadata, …) and may gain fields
+ * later; the flat item passes all of them through unread.
+ */
 interface DeliveryBody {
-	event?: string;
-	delivery_id?: string;
-	survey_id?: string;
-	survey_title?: string;
-	survey_version?: number | null;
-	responded_at?: string;
+	[key: string]: unknown;
 	response?: {
-		response_id?: string;
-		duration_seconds?: number;
-		response_locale?: string;
-		ended_by_logic?: boolean;
+		[key: string]: unknown;
+		quiz_result?: QuizResult | null;
 		answers?: AnswerCellEntry[];
 		answers_flat?: IDataObject;
+	};
+}
+
+/**
+ * Response fields the flat item does not lift: it emits their content as the
+ * readable title keys instead. Full Payload keeps both.
+ */
+const REPLACED_BY_TITLE_KEYS = new Set(['answers', 'answers_by_title']);
+
+/**
+ * The Flat Answers item: every delivery field with `response` lifted to the
+ * root, the quiz grade as flat keys, and the answers keyed by question title.
+ *
+ * Built by subtraction rather than by listing the fields, so a field the API
+ * adds to the delivery arrives without a node release. The keys present are
+ * reserved before the titles claim theirs, so a question titled like any of
+ * them gets the numeric suffix instead of overwriting it.
+ */
+function flatItem(body: DeliveryBody, includeUnanswered: boolean): IDataObject {
+	const { response: delivered, ...envelope } = body;
+	const response = delivered ?? {};
+	const lifted = Object.fromEntries(
+		Object.entries(response).filter(([key]) => !REPLACED_BY_TITLE_KEYS.has(key)),
+	);
+	const answersFlat = response.answers_flat ?? {};
+	const metadata: IDataObject = {
+		...(envelope as IDataObject),
+		...(lifted as IDataObject),
+		...flatQuizResult(response.quiz_result),
+		answers_flat: answersFlat,
+	};
+	return {
+		...metadata,
+		...buildFlatAnswers(
+			answersFlat,
+			response.answers ?? [],
+			includeUnanswered,
+			Object.keys(metadata),
+		),
+	};
+}
+
+/** The grade of a quiz response, as the delivery carries it under `response.quiz_result`. */
+interface QuizResult {
+	score?: number;
+	max_score?: number;
+	percentage?: number;
+	passed?: boolean | null;
+	definition_version?: number;
+}
+
+/**
+ * The quiz grade as flat keys, beside the other metadata of a Flat Answers
+ * item.
+ *
+ * These convenient aliases accompany the structured `quiz_result`. An absent
+ * grade omits the aliases; a null grade keeps all five as null.
+ */
+function flatQuizResult(result: QuizResult | null | undefined): IDataObject {
+	if (result === undefined) return {};
+	return {
+		quiz_score: result?.score ?? null,
+		quiz_max_score: result?.max_score ?? null,
+		quiz_percentage: result?.percentage ?? null,
+		quiz_passed: result?.passed ?? null,
+		quiz_definition_version: result?.definition_version ?? null,
 	};
 }
 
@@ -89,7 +152,7 @@ export class EmpirioAiTrigger implements INodeType {
 		name: 'empirioAiTrigger',
 		icon: { light: 'file:../../icons/empirio.svg', dark: 'file:../../icons/empirio.dark.svg' },
 		group: ['trigger'],
-		version: 1,
+		version: 2,
 		subtitle: 'Survey response submitted',
 		// About the whole app, not this trigger: see NODE_DESCRIPTION.
 		description: NODE_DESCRIPTION,
@@ -169,7 +232,7 @@ export class EmpirioAiTrigger implements INodeType {
 						name: 'Flat Answers',
 						value: 'flat',
 						description:
-							'One item per response holding the answers keyed by question title, together with the response metadata. Readable and ready to map, but a question rename changes its key.',
+							'One item per response holding answers keyed by question title, response metadata and quiz results. Readable and ready to map, but a question rename changes its title key.',
 					},
 					{
 						name: 'Full Payload',
@@ -204,7 +267,7 @@ export class EmpirioAiTrigger implements INodeType {
 						default: '',
 						placeholder: 'e.g. Ship responses to the CRM',
 						description:
-							'Name shown for this webhook in the empirio dashboard. Defaults to the workflow name.',
+							'Name shown for this webhook in the empirio.ai dashboard. Defaults to the workflow name.',
 					},
 				],
 			},
@@ -336,7 +399,7 @@ export class EmpirioAiTrigger implements INodeType {
 				'No webhook signing secret is stored for this trigger',
 				{
 					description:
-						'Deactivate and activate the workflow again so the trigger re-registers its webhook with empirio.',
+						'Deactivate and activate the workflow again so the trigger re-registers its webhook with empirio.ai.',
 				},
 			);
 		}
@@ -362,7 +425,6 @@ export class EmpirioAiTrigger implements INodeType {
 		// getting the raw delivery instead looked like a node that ignored its
 		// own parameter.
 		const output = readChoice(this, 'output', 'Output', ['flat', 'full'] as const, 'flat');
-		const response = body.response ?? {};
 
 		// Read as a toggle, and only on the branch it applies to. This was the last
 		// parameter in the package still read as `=== true`, which is a truthiness
@@ -379,24 +441,7 @@ export class EmpirioAiTrigger implements INodeType {
 			readToggle(this, 'options.includeUnanswered', 'Include Unanswered Questions');
 
 		const json: IDataObject =
-			output === 'flat'
-				? {
-						delivery_id: body.delivery_id,
-						survey_id: body.survey_id,
-						survey_title: body.survey_title,
-						survey_version: body.survey_version,
-						responded_at: body.responded_at,
-						response_id: response.response_id,
-						response_locale: response.response_locale,
-						duration_seconds: response.duration_seconds,
-						ended_by_logic: response.ended_by_logic,
-						...buildFlatAnswers(
-							response.answers_flat ?? {},
-							response.answers ?? [],
-							includeUnanswered,
-						),
-					}
-				: (body as IDataObject);
+			output === 'flat' ? flatItem(body, includeUnanswered) : (body as IDataObject);
 
 		return {
 			workflowData: [this.helpers.returnJsonArray(json)],

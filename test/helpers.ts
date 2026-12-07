@@ -1,4 +1,14 @@
-import type { IDataObject, INodeProperties, INodePropertyOptions } from 'n8n-workflow';
+import {
+	NodeHelpers,
+	traverseNodeParameters,
+	type IDataObject,
+	type INodeParameters,
+	type INodeProperties,
+	type INodePropertyOptions,
+	type INodeTypeDescription,
+} from 'n8n-workflow';
+
+import { presentApiError } from '../nodes/EmpirioAi/ApiErrors';
 
 /** One recorded outbound HTTP call made through the mocked n8n helpers. */
 export interface RecordedRequest {
@@ -132,6 +142,15 @@ export function findOperation(
 	return match;
 }
 
+/**
+ * An operation's own output actions, without the shared error presentation the
+ * node puts first on every operation (`withApiErrorPresentation`, tested in
+ * api-errors.test.ts).
+ */
+export function outputActions(option: INodePropertyOptions) {
+	return option.routing?.output?.postReceive?.filter((action) => action !== presentApiError);
+}
+
 /** List the fields whose `displayOptions` match the given parameter set. */
 export function visibleFields(
 	properties: INodeProperties[],
@@ -194,4 +213,57 @@ export function resolveRequest(
 		method: request.method,
 		url: resolveExpression(request.url, parameters),
 	};
+}
+
+/** Every leaf parameter of a field list, dotted through its collections. */
+function leafParameterNames(fields: INodeProperties[], prefix = ''): string[] {
+	return fields.flatMap((property) => {
+		const full = prefix ? `${prefix}.${property.name}` : property.name;
+		if (property.type === 'collection' || property.type === 'fixedCollection') {
+			return leafParameterNames((property.options ?? []) as INodeProperties[], full);
+		}
+		return property.type === 'notice' ? [] : [full];
+	});
+}
+
+function assignDotted(target: Record<string, unknown>, dotted: string, value: unknown): void {
+	const parts = dotted.split('.');
+	let node = target;
+	for (const part of parts.slice(0, -1)) {
+		node[part] = (node[part] as Record<string, unknown>) ?? {};
+		node = node[part] as Record<string, unknown>;
+	}
+	node[parts[parts.length - 1]] = value;
+}
+
+/**
+ * The inputs n8n publishes to a model when the node runs as an AI tool: every
+ * field filled with a `$fromAI()` call, the author's pins on top, then the
+ * display pruning and the `$fromAI` walk n8n itself runs. The same build
+ * `test/survey-revert-draft.test.ts` calibrates against the README's measured
+ * Response → Delete table.
+ */
+export function publishedToolInputs(
+	description: INodeTypeDescription,
+	pinned: Record<string, unknown>,
+): string[] {
+	const stored: Record<string, unknown> = {};
+	for (const name of leafParameterNames(description.properties)) {
+		const key = name.split('.').pop() as string;
+		assignDotted(stored, name, `={{ $fromAI('${key}', '', 'string') }}`);
+	}
+	assignDotted(stored, 'authentication', 'apiKey');
+	for (const [name, value] of Object.entries(pinned)) assignDotted(stored, name, value);
+
+	const displayed = NodeHelpers.getNodeParameters(
+		description.properties,
+		stored as INodeParameters,
+		false,
+		false,
+		{ typeVersion: 1 },
+		description,
+	);
+	const collected: Array<{ key: string }> = [];
+	traverseNodeParameters(displayed, collected);
+	return [...new Set(collected.map((argument) => argument.key))].sort();
 }

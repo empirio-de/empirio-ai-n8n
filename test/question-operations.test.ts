@@ -98,10 +98,12 @@ const run = async (
 	action: typeof buildQuestionAddIntoBody,
 	stored: Record<string, unknown>,
 ): Promise<Record<string, unknown>> => {
-	const options = await (action as unknown as (
-		this: unknown,
-		o: { body: Record<string, unknown> },
-	) => Promise<{ body: Record<string, unknown> }>).call(contextFor(stored), { body: {} });
+	const options = await (
+		action as unknown as (
+			this: unknown,
+			o: { body: Record<string, unknown> },
+		) => Promise<{ body: Record<string, unknown> }>
+	).call(contextFor(stored), { body: {} });
 	return options.body;
 };
 
@@ -115,7 +117,7 @@ describe('question:create', () => {
 		surveyId: SURVEY,
 		type: 'single-choice',
 		question: 'How did you hear about us?',
-		answerOptions: { entry: [{ label: 'Search' }, { label: 'A friend' }] },
+		options: { entry: [{ label: 'Search' }, { label: 'A friend' }] },
 		...over,
 	});
 
@@ -130,6 +132,7 @@ describe('question:create', () => {
 						type: 'single-choice',
 						question: 'How did you hear about us?',
 						options: ['Search', 'A friend'],
+						scoring: { enabled: false },
 					},
 				},
 			],
@@ -140,41 +143,58 @@ describe('question:create', () => {
 	// fields and therefore resolves to a different set of parameters. A read of
 	// a field this type does not display is the failure being guarded.
 	it.each([
-		['a rating question', { type: 'rating', question: 'How was it?', max: 5, answerOptions: {} }],
-		['a scale question', { type: 'scale', question: 'How likely?', max: 10, answerOptions: {} }],
-		['a matrix question', {
-			type: 'matrix',
-			question: 'Rate each area',
-			answerOptions: {},
-			matrixRows: { entry: [{ label: 'Delivery' }] },
-			matrixColumns: { entry: [{ label: 'Poor' }, { label: 'Good' }] },
-		}],
-		['a text-rating question', {
-			type: 'text-rating',
-			question: 'How was the advice?',
-			answerOptions: {},
-			matrixColumns: { entry: [{ label: 'Poor' }, { label: 'Good' }] },
-		}],
-		['a content block', { type: 'content', question: 'Note', content: 'Two minutes.', answerOptions: {} }],
-		['a privacy question', { type: 'privacy', question: 'Consent', content: 'I agree.', answerOptions: {} }],
-		['a plain text question', { type: 'text', question: 'Your name?', answerOptions: {} }],
+		['a rating question', { type: 'rating', question: 'How was it?', max: 5, options: {} }],
+		['a scale question', { type: 'scale', question: 'How likely?', max: 10, options: {} }],
+		[
+			'a matrix question',
+			{
+				type: 'matrix',
+				question: 'Rate each area',
+				options: {},
+				matrixRows: { entry: [{ label: 'Delivery' }] },
+				matrixColumns: { entry: [{ label: 'Poor' }, { label: 'Good' }] },
+			},
+		],
+		[
+			'a text-rating question',
+			{
+				type: 'text-rating',
+				question: 'How was the advice?',
+				options: {},
+				matrixColumns: { entry: [{ label: 'Poor' }, { label: 'Good' }] },
+			},
+		],
+		[
+			'a content block',
+			{ type: 'content', question: 'Note', content: 'Two minutes.', options: {} },
+		],
+		[
+			'a privacy question',
+			{ type: 'privacy', question: 'Consent', content: 'I agree.', options: {} },
+		],
+		['a plain text question', { type: 'text', question: 'Your name?', options: {} }],
 	])('reads the form of %s without asking for a field it does not show', async (_label, over) => {
 		const body = await run(buildQuestionAddIntoBody, stored(over));
 
-		expect((body.question_operations as Array<{ question: { type: string } }>)[0].question.type)
-			.toBe((over as { type: string }).type);
+		expect(
+			(body.question_operations as Array<{ question: { type: string } }>)[0].question.type,
+		).toBe((over as { type: string }).type);
 	});
 
 	it('sends the surplus of no type, because each form carries only its own fields', async () => {
-		const body = await run(buildQuestionAddIntoBody, stored({
-			type: 'rating',
-			question: 'How was it?',
-			max: 5,
-			answerOptions: {},
-		}));
+		const body = await run(
+			buildQuestionAddIntoBody,
+			stored({
+				type: 'rating',
+				question: 'How was it?',
+				max: 5,
+				options: {},
+			}),
+		);
 
-		expect((body.question_operations as Array<{ question: Record<string, unknown> }>)[0].question)
-			.toEqual({ type: 'rating', question: 'How was it?', max: 5 });
+		expect(
+			(body.question_operations as Array<{ question: Record<string, unknown> }>)[0].question,
+		).toEqual({ type: 'rating', question: 'How was it?', max: 5 });
 	});
 
 	it.each([
@@ -187,7 +207,9 @@ describe('question:create', () => {
 			stored(position === undefined ? {} : { position }),
 		);
 
-		expect((body.question_operations as Array<{ position: unknown }>)[0].position).toEqual(expected);
+		expect((body.question_operations as Array<{ position: unknown }>)[0].position).toEqual(
+			expected,
+		);
 	});
 
 	it.each(['before', 'after'])('places the question %s another one', async (position) => {
@@ -276,7 +298,6 @@ describe('question:delete', () => {
 	});
 });
 
-
 /**
  * `welcome_page.enabled` and `end_page.enabled` are required on `survey_create`
  * and optional on the edit — only the edit schema is `.partial()`. A collection
@@ -299,9 +320,8 @@ describe('the page sections on create', () => {
 	};
 
 	const send = async (collection: string, option: string, collected: Record<string, unknown>) =>
-		(
-			await preSendFor(collection, option).call({ getNodeParameter: () => collected }, { body: {} })
-		).body;
+		(await preSendFor(collection, option).call({ getNodeParameter: () => collected }, { body: {} }))
+			.body;
 
 	it.each([
 		['welcomePage', 'welcome_page'],
@@ -361,14 +381,14 @@ describe('answerOption', () => {
 	it('names the list only when it is not the default one', async () => {
 		const body = await run(
 			buildOptionRenameIntoBody,
-			stored('rename', { optionField: 'matrix_rows' }),
+			stored('rename', { field: 'matrix_rows' }),
 		);
 
 		expect((body.option_operations as Array<{ field?: string }>)[0].field).toBe('matrix_rows');
 	});
 
 	it('leaves the list off when it is the default, so an older workflow is unchanged', async () => {
-		const body = await run(buildOptionRenameIntoBody, stored('rename', { optionField: 'options' }));
+		const body = await run(buildOptionRenameIntoBody, stored('rename', { field: 'options' }));
 
 		expect((body.option_operations as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
 			'field',
@@ -397,9 +417,9 @@ describe('answerOption', () => {
 		['no option', 'optionId', /answer option/],
 		['no wording', 'label', /new wording/],
 	])('refuses a rename with %s', async (_label, blank, message) => {
-		await expect(run(buildOptionRenameIntoBody, stored('rename', { [blank]: '  ' }))).rejects.toThrow(
-			message,
-		);
+		await expect(
+			run(buildOptionRenameIntoBody, stored('rename', { [blank]: '  ' })),
+		).rejects.toThrow(message);
 	});
 
 	it('still adds an option the way it did before the list selector existed', async () => {
@@ -417,7 +437,7 @@ describe('logicRule', () => {
 		surveyId: SURVEY,
 		questionId: QUESTION_ID,
 		condition: 'equals',
-		ruleAction: 'show-question',
+		action: 'show-question',
 		optionValues: ['opt_fa915b28'],
 		targetQuestionId: 'q_2d25042bd1f44a7f8c9e0b1a2c3d4e5f',
 		...over,
@@ -442,23 +462,47 @@ describe('logicRule', () => {
 		const rule = (await ruleFrom({
 			optionValues: [],
 			value: 'true',
-			ruleAction: 'end-survey',
+			action: 'end-survey',
 		})) as { values: string[] };
 
 		expect(rule.values).toEqual(['true']);
 	});
 
+	it.each(['is-set', 'is-not-set'])(
+		'sends %s on a question source with no compared values, whatever was typed',
+		async (condition) => {
+			expect(await ruleFrom({ condition, value: 'stale' })).toEqual({
+				question_id: QUESTION_ID,
+				condition,
+				values: [],
+				action: 'show-question',
+				target_question_id: 'q_2d25042bd1f44a7f8c9e0b1a2c3d4e5f',
+			});
+		},
+	);
+
+	it('labels the presence checks per source: answered for a question, set for a URL parameter', () => {
+		const conditions = logicRuleFields.filter((field) => field.name === 'condition');
+		const labels = (source: string) =>
+			Object.fromEntries(
+				(conditions.find((field) => field.displayOptions?.show?.sourceType?.includes(source))
+					?.options as Array<{ name: string; value: string }>).map((option) => [option.value, option.name]),
+			);
+		expect(labels('question')).toMatchObject({ 'is-set': 'Is Answered', 'is-not-set': 'Is Not Answered' });
+		expect(labels('url')).toMatchObject({ 'is-set': 'Is Set (URL Parameter)', 'is-not-set': 'Is Not Set (URL Parameter)' });
+	});
+
 	it('leaves the target off an action that acts on no second question', async () => {
 		expect(
-			await ruleFrom({ ruleAction: 'end-survey', condition: 'contains', value: 'refund' }),
+			await ruleFrom({ action: 'end-survey', condition: 'contains', value: 'refund' }),
 		).not.toHaveProperty('target_question_id');
 	});
 
 	it.each([
-		['no value at all', { optionValues: [], ruleAction: 'end-survey' }, /at least one answer/],
+		['no value at all', { optionValues: [], action: 'end-survey' }, /at least one answer/],
 		[
 			'a free-text comparison with no value',
-			{ condition: 'contains', ruleAction: 'end-survey' },
+			{ condition: 'contains', action: 'end-survey' },
 			/Fill in the value/,
 		],
 		[
@@ -493,7 +537,12 @@ describe('translation', () => {
 				operation: 'updateSurvey',
 				surveyId: SURVEY,
 				locale: 'de-DE',
-				text: { title: 'Kundenzufriedenheit', endButtonText: 'Zur Website' },
+				text: {
+					title: 'Kundenzufriedenheit',
+					welcomePage: { title: 'Willkommen', description: '  ' },
+					endPage: { description: 'Danke', customButtonText: 'Zur Website' },
+					confirmation: { subject: 'Danke', body: 'Hallo {{answer:q_name}}\nbis bald' },
+				},
 				status: 'ai_generated',
 			}),
 		).toEqual({
@@ -502,12 +551,30 @@ describe('translation', () => {
 				metadata: {
 					'de-DE': {
 						title: 'Kundenzufriedenheit',
-						endPage: { buttonText: 'Zur Website' },
+						welcome_page: { title: 'Willkommen' },
+						end_page: { description: 'Danke', custom_button_text: 'Zur Website' },
+						confirmation: { subject: 'Danke', body: 'Hallo {{answer:q_name}}\nbis bald' },
 						status: 'ai_generated',
 					},
 				},
 			},
 		});
+	});
+
+	it.each([
+		[{}, { confirmation: { subject: '', body: '' } }],
+		[{ title: 'Titel' }, { title: 'Titel', confirmation: { subject: '', body: '' }, status: 'reviewed' }],
+	])('removes the language\'s own confirmation texts with %j, a status only beside real text', async (extra, entry) => {
+		expect(
+			await run(buildSurveyTranslationIntoBody, {
+				resource: 'translation',
+				operation: 'updateSurvey',
+				surveyId: SURVEY,
+				locale: 'de-DE',
+				text: { ...extra, confirmation: { subject: 'Ignored', removeOwnTexts: true } },
+				status: 'reviewed',
+			}),
+		).toEqual({ mode: 'manual', translations: { metadata: { 'de-DE': entry } } });
 	});
 
 	it('pairs each answer label with its own option, not with a position', async () => {
@@ -577,5 +644,66 @@ describe('translation', () => {
 				text: {},
 			}),
 		).rejects.toThrow(/at least one piece of text/);
+	});
+});
+
+describe('URL parameter logic', () => {
+	const input = {
+		resource: 'logicRule',
+		operation: 'create',
+		surveyId: SURVEY,
+		sourceType: 'url',
+		urlParam: 'segment',
+		questionId: QUESTION_ID,
+		condition: 'equals',
+		urlValues: [' opt_fa915b28 ', 'VIP'],
+		optionValues: ['stale'],
+		action: 'show-question',
+		targetQuestionId: 'q_target',
+	};
+	it('sends one source and preserves literal URL values without question option IDs', async () => {
+		const body = await run(buildLogicRuleAddIntoBody, input);
+		expect(body.logic_rule_operations).toEqual([
+			{
+				op: 'add',
+				rule: {
+					url_param: 'segment',
+					condition: 'equals',
+					values: [' opt_fa915b28 ', 'VIP'],
+					action: 'show-question',
+					target_question_id: 'q_target',
+				},
+			},
+		]);
+	});
+	it.each(['is-set', 'is-not-set'])(
+		'sends no compared values for %s and targets pages',
+		async (condition) => {
+			const body = await run(buildLogicRuleAddIntoBody, {
+				...input,
+				condition,
+				action: 'hide-page',
+				targetPageId: 'page_a',
+			});
+			expect(body.logic_rule_operations).toEqual([
+				{
+					op: 'add',
+					rule: {
+						url_param: 'segment',
+						condition,
+						values: [],
+						action: 'hide-page',
+						target_page_id: 'page_a',
+					},
+				},
+			]);
+		},
+	);
+	it.each(['skip-to', 'end-survey'])('sends URL navigation action %s with only its required target', async action => {
+		const body = await run(buildLogicRuleAddIntoBody, { ...input, action: action });
+		expect(body.logic_rule_operations).toEqual([{ op: 'add', rule: {
+			url_param: 'segment', condition: 'equals', values: input.urlValues, action,
+			...(action === 'skip-to' ? { target_question_id: 'q_target' } : {}),
+		} }]);
 	});
 });

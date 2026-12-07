@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { EmpirioAi } from '../nodes/EmpirioAi/EmpirioAi.node';
 import { setIdempotencyKey } from '../nodes/EmpirioAi/GenericFunctions';
-import { findOperation, resolveRequest, visibleFields } from './helpers';
+import { findOperation, outputActions, resolveRequest, visibleFields } from './helpers';
 
 /**
  * `survey:revertDraft` is the second operation in the node that destroys data,
@@ -50,9 +50,9 @@ describe('survey:revertDraft routing', () => {
 	 * the envelope is unwrapped and nothing beyond it is dropped.
 	 */
 	it('emits the whole payload, which is the only account of what was discarded', () => {
-		expect(findOperation(properties, 'survey', 'revertDraft').routing?.output?.postReceive).toEqual(
-			[{ type: 'rootProperty', properties: { property: 'data' } }],
-		);
+		expect(outputActions(findOperation(properties, 'survey', 'revertDraft'))).toEqual([
+			{ type: 'rootProperty', properties: { property: 'data' } },
+		]);
 	});
 
 	it('offers only the survey locator and retains an internal idempotency parameter', () => {
@@ -63,10 +63,9 @@ describe('survey:revertDraft routing', () => {
 
 		expect(names).toContain('surveyId');
 		expect(names).toContain('idempotencyKey');
-		// No selector, no confirmation toggle, no filters: the operation takes
+		// No selector and no filters: the operation takes
 		// the whole draft of one survey and there is nothing else to choose.
-		expect(names).not.toContain('deleteMode');
-		expect(names).not.toContain('confirmDeleteAll');
+		expect(names).not.toContain('selection');
 		expect(names).not.toContain('output');
 	});
 });
@@ -240,22 +239,21 @@ describe('survey:revertDraft as an AI tool', () => {
 	 */
 	it('reproduces the input counts the README measured for Response → Delete', () => {
 		expect(publishedInputs({ resource: 'response', operation: 'delete' })).toEqual([
-			'confirmDeleteAll',
 			'dateFrom',
 			'dateTo',
-			'deleteMode',
 			'idempotencyKey',
 			'includeIncompleteParticipations',
 			'responseIds',
 			'rowNumbers',
+			'selection',
 			'surveyId',
 		]);
 		expect(
-			publishedInputs({ resource: 'response', operation: 'delete', deleteMode: 'ids' }),
+			publishedInputs({ resource: 'response', operation: 'delete', selection: 'ids' }),
 		).toEqual(['idempotencyKey', 'responseIds', 'surveyId']);
 		expect(
-			publishedInputs({ resource: 'response', operation: 'delete', deleteMode: 'all' }),
-		).toEqual(['confirmDeleteAll', 'idempotencyKey', 'surveyId']);
+			publishedInputs({ resource: 'response', operation: 'delete', selection: 'all' }),
+		).toEqual(['idempotencyKey', 'surveyId']);
 	});
 
 	/**
@@ -301,15 +299,19 @@ describe('survey:revertDraft as an AI tool', () => {
 		expect(resourceOnly).toContain('surveyId');
 		expect(resourceOnly).toContain('idempotencyKey');
 		// Distinct leaf names on a version 1 node with only Survey pinned.
-		expect(resourceOnly).toHaveLength(39);
+		expect(resourceOnly).toHaveLength(78);
 
 		const nothingPinned = publishedInputs({});
 		expect(nothingPinned).toContain('resource');
 		expect(nothingPinned).toContain('operation');
 		expect(nothingPinned).toContain('surveyId');
 		expect(nothingPinned).toContain('idempotencyKey');
-		// Survey and Response are both reachable when neither selector is pinned.
-		expect(nothingPinned).toHaveLength(51);
+		// Every resource is reachable when neither selector is pinned: Survey,
+		// Response, and the survey-mode resources Invitation and Folder.
+		// Repeatable rows (Answer Filters, URL parameters,
+		// Invitations) are not counted: a single `$fromAI` expression cannot stand
+		// in for a row of one, so the walk above fills nothing there and n8n prunes it.
+		expect(nothingPinned).toHaveLength(101);
 	});
 
 	/**

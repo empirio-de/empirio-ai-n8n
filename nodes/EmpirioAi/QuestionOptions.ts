@@ -1,6 +1,7 @@
 import type { IDataObject, ILoadOptionsFunctions, INodePropertyOptions } from 'n8n-workflow';
 
 import { empirioApiRequest, toSurveyId } from '../shared/transport';
+import { RESULTS_LINK_EXCLUDED_TYPES } from './AnswerFilters';
 import { supportedLocaleOptions } from './LocaleOptions';
 
 interface PublishedQuestion {
@@ -21,17 +22,20 @@ interface PublishedQuestion {
 const UNANSWERABLE_QUESTION_TYPES = new Set(['content']);
 
 /**
- * Fill question dropdowns for the currently selected survey.
+ * The answerable published questions of the currently selected survey that
+ * `keep` accepts, as dropdown options.
  *
  * Backed by the complete published definition in `survey_get`. Draft-only
  * questions are deliberately excluded because no response can name them.
  */
-export async function getQuestions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+async function publishedQuestionOptions(
+	this: ILoadOptionsFunctions,
+	keep: (question: PublishedQuestion) => boolean,
+): Promise<INodePropertyOptions[]> {
 	const surveyId = toSurveyId(
 		this,
 		this.getCurrentNodeParameter('surveyId', { extractValue: true }),
 	);
-	const operation = this.getCurrentNodeParameter('operation');
 	const response = await empirioApiRequest.call(this, 'GET', `/surveys/${surveyId}`);
 
 	const published = response.published as { questions?: PublishedQuestion[] } | null | undefined;
@@ -42,15 +46,34 @@ export async function getQuestions(this: ILoadOptionsFunctions): Promise<INodePr
 			(question): question is PublishedQuestion & { question_id: string } =>
 				Boolean(question.question_id) &&
 				!UNANSWERABLE_QUESTION_TYPES.has(question.type ?? '') &&
-				// A matrix question is several sub-questions at once, which a
-				// cross-tabulation of two questions has no cell layout for.
-				(operation !== 'getCrosstab' || question.type !== 'matrix'),
+				keep(question),
 		)
 		.map((question) => ({
 			name: question.question || question.question_id,
 			value: question.question_id,
 			description: question.type ?? undefined,
 		}));
+}
+
+/** Fill the question dropdowns of the response reads and exports. */
+export async function getQuestions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const operation = this.getCurrentNodeParameter('operation');
+	// A matrix question is several sub-questions at once, which a
+	// cross-tabulation of two questions has no cell layout for.
+	return await publishedQuestionOptions.call(
+		this,
+		(question) => operation !== 'getCrosstab' || question.type !== 'matrix',
+	);
+}
+
+/** The questions a results link can filter on: no email, phone or privacy question. */
+export async function getResultsLinkFilterQuestions(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	return await publishedQuestionOptions.call(
+		this,
+		(question) => !RESULTS_LINK_EXCLUDED_TYPES.has(question.type ?? ''),
+	);
 }
 
 interface DraftQuestion {
@@ -119,6 +142,28 @@ export async function getDraftQuestions(
 	return (await loadDraftQuestions.call(this)).map(toOption);
 }
 
+/** The email questions of the draft, for the confirmation email settings on Update. */
+/** The published File Upload questions, whose files Export Files can pack. */
+export async function getFileQuestions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const surveyId = toSurveyId(this, this.getCurrentNodeParameter('surveyId', { extractValue: true }));
+	const response = await empirioApiRequest.call(this, 'GET', `/surveys/${surveyId}`);
+	const published = response.published as { questions?: PublishedQuestion[] } | null | undefined;
+	return (published?.questions ?? [])
+		.filter((question): question is PublishedQuestion & { question_id: string } =>
+			Boolean(question.question_id) && question.type === 'file-upload',
+		)
+		.map((question) => ({ name: question.question || question.question_id, value: question.question_id }));
+}
+
+export async function getEmailQuestions(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	return (await loadDraftQuestions.call(this))
+		.map((question, index) => ({ question, option: toOption(question, index) }))
+		.filter(({ question }) => question.type === 'email')
+		.map(({ option }) => option);
+}
+
 export async function getOptionQuestions(
 	this: ILoadOptionsFunctions,
 ): Promise<INodePropertyOptions[]> {
@@ -146,8 +191,8 @@ async function loadDraft(this: ILoadOptionsFunctions): Promise<IDataObject> {
 /**
  * The options of the currently selected question, from the list the step names.
  *
- * `loadOptionsDependsOn` on the calling field lists all three of `surveyId`,
- * `questionId` and `optionField`, so n8n refetches — and clears a now-invalid
+ * `loadOptionsDependsOn` on the calling field lists all three of `surveyId.value`,
+ * `questionId` and `field`, so n8n refetches — and clears a now-invalid
  * selection — whenever any of them changes.
  *
  * An option with no `option_id` is skipped: `survey_get` reports a handful of
@@ -160,7 +205,7 @@ export async function getQuestionOptions(
 	const questionId = this.getCurrentNodeParameter('questionId') as string | undefined;
 	if (!questionId) return [];
 
-	const field = (this.getCurrentNodeParameter('optionField') as string) || 'options';
+	const field = (this.getCurrentNodeParameter('field') as string) || 'options';
 	const draft = await loadDraft.call(this);
 	const questions = (draft.questions ?? []) as Array<IDataObject>;
 	const question = questions.find((candidate) => candidate.question_id === questionId);
@@ -176,12 +221,32 @@ export async function getQuestionOptions(
 		}));
 }
 
+/** Nested sortable solution rows cannot address the enclosing question row. */
+export async function getRankingOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const draft = await loadDraft.call(this);
+	return ((draft.questions ?? []) as IDataObject[]).filter(question => question.type === 'ranking')
+		.flatMap(question => ((question.options ?? []) as DraftOption[])
+			.filter(option => Boolean(option.option_id))
+			.map((option, index) => ({
+				name: `${question.question} — ${index + 1}. ${option.label ?? option.option_id}`,
+				value: option.option_id!,
+			})));
+}
+
 const CONDITION_WORDS: Record<string, string> = {
 	equals: 'is',
 	'not-equals': 'is not',
 	contains: 'contains',
 	'greater-than': 'is more than',
 	'less-than': 'is less than',
+	'is-set': 'is answered',
+	'is-not-set': 'is not answered',
+};
+
+/** A URL parameter is set or not; a question is answered or not. */
+const URL_PRESENCE_WORDS: Record<string, string> = {
+	'is-set': 'is set',
+	'is-not-set': 'is not set',
 };
 
 const ACTION_WORDS: Record<string, string> = {
@@ -189,6 +254,8 @@ const ACTION_WORDS: Record<string, string> = {
 	'show-question': 'show',
 	'hide-question': 'hide',
 	'end-survey': 'end the survey',
+	'show-page': 'show page',
+	'hide-page': 'hide page',
 };
 
 /**
@@ -229,11 +296,18 @@ export async function getLogicRules(this: ILoadOptionsFunctions): Promise<INodeP
 		.filter((rule) => typeof rule.rule_id === 'string' && (rule.rule_id as string).length > 0)
 		.map((rule, index) => {
 			const action = ACTION_WORDS[rule.action as string] ?? String(rule.action);
-			const target = rule.target_question_id ? ` ${questionText(rule.target_question_id)}` : '';
-			const condition = CONDITION_WORDS[rule.condition as string] ?? String(rule.condition);
+			const target = rule.target_question_id
+				? ` ${questionText(rule.target_question_id)}`
+				: rule.target_page_id
+					? ` ${rule.target_page_id}`
+					: '';
+			const condition =
+				(rule.url_param ? URL_PRESENCE_WORDS[rule.condition as string] : undefined) ??
+				CONDITION_WORDS[rule.condition as string] ??
+				String(rule.condition);
 
 			return {
-				name: `${index + 1}. If ${questionText(rule.question_id)} ${condition} ${valueText(rule)} → ${action}${target}`,
+				name: `${index + 1}. If ${rule.url_param ? `URL parameter ${rule.url_param}` : questionText(rule.question_id)} ${condition} ${valueText(rule)} → ${action}${target}`,
 				value: rule.rule_id as string,
 			};
 		});
@@ -250,11 +324,11 @@ export async function getSurveyLocales(
 	this: ILoadOptionsFunctions,
 ): Promise<INodePropertyOptions[]> {
 	const draft = await loadDraft.call(this);
-	const settings = (draft.settings ?? {}) as IDataObject;
-	const locales = (settings.additional_locales ?? []) as string[];
+	const language = ((draft.settings as IDataObject | undefined)?.language ?? {}) as IDataObject;
+	const locales = Array.isArray(language.additional_locales) ? (language.additional_locales as unknown[]) : [];
 
 	return locales
-		.filter((locale) => typeof locale === 'string' && locale.length > 0)
+		.filter((locale): locale is string => typeof locale === 'string' && locale.length > 0)
 		.map((locale) => ({
 			name: supportedLocaleOptions.find((option) => option.value === locale)?.name ?? locale,
 			value: locale,
@@ -271,7 +345,7 @@ export async function getBuilderQuestionOptions(
 				if (key === 'getCurrentNodeParameter')
 					return (name: string, options?: { extractValue?: boolean }) =>
 						target.getCurrentNodeParameter(
-							['questionId', 'optionField'].includes(name) ? `&${name}` : name,
+							['questionId', 'field'].includes(name) ? `&${name}` : name,
 							options,
 						);
 				const value = Reflect.get(target, key);

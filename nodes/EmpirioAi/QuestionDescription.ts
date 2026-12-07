@@ -1,6 +1,9 @@
 import type { INodeProperties } from 'n8n-workflow';
 
 import { questionEntryFields } from './QuestionBuilder';
+import { questionScoringUpdateFields } from './QuestionScoring';
+import { correctOrderField } from './QuestionRanking';
+import { questionSettingsUpdateFields } from './QuestionSettings';
 
 /**
  * The form for editing one question of an existing survey.
@@ -83,7 +86,7 @@ export const questionFields: INodeProperties[] = [
 		displayName: 'Reference Question Name or ID',
 		name: 'positionQuestionId',
 		type: 'options',
-		typeOptions: { loadOptionsDependsOn: ['surveyId'], loadOptionsMethod: 'getDraftQuestions' },
+		typeOptions: { loadOptionsDependsOn: ['surveyId.value'], loadOptionsMethod: 'getDraftQuestions' },
 		default: '',
 		required: true,
 		displayOptions: {
@@ -104,7 +107,7 @@ export const questionFields: INodeProperties[] = [
 		displayName: 'Question Name or ID',
 		name: 'questionId',
 		type: 'options',
-		typeOptions: { loadOptionsDependsOn: ['surveyId'], loadOptionsMethod: 'getDraftQuestions' },
+		typeOptions: { loadOptionsDependsOn: ['surveyId.value'], loadOptionsMethod: 'getDraftQuestions' },
 		default: '',
 		required: true,
 		displayOptions: { show: { resource: ['question'], operation: ['delete', 'update'] } },
@@ -116,12 +119,30 @@ export const questionFields: INodeProperties[] = [
 	/*                              update row                              */
 	/* -------------------------------------------------------------------- */
 	{
+		// A row field, not one of Update Fields below: the dropdown lists the
+		// options of the question chosen in this row, and n8n resolves the
+		// `&questionId` it depends on only between siblings of the row.
+		// `rowFields` in UpdateBuilder.ts swaps `getQuestionOptions` for its
+		// builder variant.
+		displayName: 'Correct Answer Names or IDs',
+		name: 'correctOptionIds',
+		type: 'multiOptions',
+		typeOptions: { loadOptionsDependsOn: ['surveyId.value', 'questionId'], loadOptionsMethod: 'getQuestionOptions' },
+		default: [],
+		displayOptions: { show: { resource: ['question'], operation: ['update'] } },
+		description:
+			'The answer options that are correct in a quiz. For choice and dropdown questions. Leave empty to keep the stored solution. Single Choice, Dropdown and Image Single Choice take exactly one. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+	},
+	{ ...correctOrderField(true), displayOptions: { show: { resource: ['question'], operation: ['update'] } } },
+	{
 		displayName: 'Update Fields',
 		name: 'updateFields',
 		type: 'collection',
 		placeholder: 'Add field',
 		default: {},
 		displayOptions: { show: { resource: ['question'], operation: ['update'] } },
+		// The canvas (wording, subtitle), then the question settings dialog's order: Required,
+		// the file and appointment settings, and the quiz's or live poll's own settings.
 		options: [
 			{
 				displayName: 'Question',
@@ -129,6 +150,14 @@ export const questionFields: INodeProperties[] = [
 				type: 'string',
 				default: '',
 				description: 'New wording shown to the respondent',
+			},
+			{
+				displayName: 'Subtitle',
+				name: 'subtitle',
+				type: 'string',
+				default: '',
+				description:
+					'Second line shown under the question. Not accepted on a content block or a privacy question — the API refuses the call for those two rather than ignoring the field.',
 			},
 			{
 				displayName: 'Remove Subtitle',
@@ -146,14 +175,8 @@ export const questionFields: INodeProperties[] = [
 				description:
 					'Whether the respondent must answer before continuing. Not accepted on a content block, which collects nothing, or on a privacy question, where consent is always required — the API refuses the call for those two rather than ignoring the field.',
 			},
-			{
-				displayName: 'Subtitle',
-				name: 'subtitle',
-				type: 'string',
-				default: '',
-				description:
-					'Second line shown under the question. Not accepted on a content block or a privacy question — the API refuses the call for those two rather than ignoring the field.',
-			},
+			...questionSettingsUpdateFields,
+			...questionScoringUpdateFields,
 		],
 	},
 ];

@@ -38,7 +38,8 @@ async function build(entry: IDataObject) {
 const CHECKBOX: IDataObject = {
 	type: 'multiple-choice',
 	question: 'Which features do you use?',
-	answerOptions: { entry: [{ label: 'Surveys' }, { label: 'Reports' }, { label: 'Exports' }] },
+	options: { entry: [{ label: 'Surveys' }, { label: 'Reports' }, { label: 'Exports' }] },
+	limitSelections: true,
 };
 
 describe('Minimum Selections with Required off', () => {
@@ -110,5 +111,35 @@ describe('Minimum Selections with Required off', () => {
 		);
 
 		expect(field?.description).toMatch(/required/i);
+	});
+});
+
+describe('Limit Number of Selections', () => {
+	it('shows and sends the minimum and maximum only while it is on, as the web UI does', async () => {
+		const names = (questionEntryFields as INodeProperties[]).map((field) => field.name);
+		expect(names.indexOf('limitSelections')).toBe(names.indexOf('minSelections') - 1);
+		for (const name of ['minSelections', 'maxSelections'])
+			expect(
+				(questionEntryFields as INodeProperties[]).find((field) => field.name === name)?.displayOptions?.show,
+			).toMatchObject({ limitSelections: [true] });
+		const off = await build({ ...CHECKBOX, limitSelections: false, minSelections: 1, maxSelections: 2 });
+		expect(((off.body as IDataObject).questions as IDataObject[])[0]).not.toHaveProperty('max_selections');
+		const on = await build({ ...CHECKBOX, required: true, minSelections: 1, maxSelections: 2 });
+		expect(((on.body as IDataObject).questions as IDataObject[])[0]).toMatchObject({
+			min_selections: 1,
+			max_selections: 2,
+		});
+	});
+
+	it('follows the question settings dialog in the question form', () => {
+		expect((questionEntryFields as INodeProperties[]).map((field) => field.name).slice(0, 3)).toEqual([
+			'type',
+			'question',
+			'subtitle',
+		]);
+		const names = (questionEntryFields as INodeProperties[]).map((field) => field.name);
+		const dialog = ['required', 'allowOther', 'randomizeOptions', 'limitSelections', 'minSelections', 'maxSelections', 'randomizeRows'];
+		expect(names.slice(names.indexOf('required'), names.indexOf('required') + dialog.length)).toEqual(dialog);
+		expect(names.indexOf('privacyCheckboxLabel')).toBeLessThan(names.indexOf('required'));
 	});
 });

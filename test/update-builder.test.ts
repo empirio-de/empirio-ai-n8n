@@ -36,42 +36,30 @@ async function build(params: Record<string, unknown>) {
 	).body;
 }
 describe('Update Survey builder', () => {
-	it('preserves description-only translations in saved workflows after field resolution', async () => {
-		expect(
-			await build({
-				translationChanges: {
-					change: [{ edit: 'survey', locale: 'de-DE', text: { description: 'Saved description' } }],
-				},
-			}),
-		).toMatchObject({
-			translations: { metadata: { 'de-DE': { description: 'Saved description' } } },
-		});
+	it('keeps sortable ranking rows and ranking defaults through native field resolution', async () => {
+		const result = await build({ questionOperations: { change: [
+			{ op: 'add', type: 'ranking', question: 'Order', options: { entry: [{ label: 'A' }, { label: 'B' }] }, correctOrder: { entry: [{ optionId: 'B' }, { optionId: 'A' }] } },
+			{ op: 'update', questionId: 'q_rank', correctOrder: { entry: [{ optionId: 'b' }, { optionId: 'a' }] } },
+		] } });
+		expect(result).toMatchObject({ question_operations: [
+			{ op: 'add', question: { scoring: { enabled: true, points: 1, correct_order: ['option-2', 'option-1'] } } },
+			{ op: 'update', changes: { scoring: { correct_order: ['b', 'a'] } } },
+		] });
 	});
-	it.each([
-		['create', 'additionalFields'],
-		['update', 'updateFields'],
-	])('preserves saved %s descriptions without adding empty defaults', (operation, field) => {
-		const saved = context({ operation, [field]: { description: 'Saved description' } });
-		expect(saved.getNodeParameter(field)).toHaveProperty('description', 'Saved description');
-		expect(context({ operation, [field]: {} }).getNodeParameter(field)).not.toHaveProperty(
-			'description',
-		);
-	});
-
 	it('compiles different question types and edits in one request through real n8n field resolution', async () => {
 		expect(
 			await build({
-				questionChanges: {
+				questionOperations: {
 					change: [
-						{ edit: 'add', type: 'rating', question: 'Score?', max: 5 },
+						{ op: 'add', type: 'rating', question: 'Score?', max: 5 },
 						{
-							edit: 'add',
+							op: 'add',
 							type: 'single-choice',
 							question: 'Channel?',
-							answerOptions: { entry: [{ label: 'Email' }, { label: 'Phone' }] },
+							options: { entry: [{ label: 'Email' }, { label: 'Phone' }] },
 						},
 						{
-							edit: 'update',
+							op: 'update',
 							questionId: 'q_existing',
 							updateFields: { required: false, clearSubtitle: true },
 						},
@@ -89,7 +77,12 @@ describe('Update Survey builder', () => {
 				{
 					op: 'add',
 					position: { type: 'end' },
-					question: { type: 'single-choice', question: 'Channel?', options: ['Email', 'Phone'] },
+					question: {
+						type: 'single-choice',
+						question: 'Channel?',
+						options: ['Email', 'Phone'],
+						scoring: { enabled: false },
+					},
 				},
 				{
 					op: 'update',
@@ -102,14 +95,14 @@ describe('Update Survey builder', () => {
 	it('keeps row-local question and option identities', async () => {
 		expect(
 			await build({
-				optionChanges: {
+				optionOperations: {
 					change: [
-						{ edit: 'rename', questionId: 'q_first', optionId: 'opt_a', label: 'New A' },
+						{ op: 'rename', questionId: 'q_first', optionId: 'opt_a', label: 'New A' },
 						{
-							edit: 'delete',
+							op: 'delete',
 							questionId: 'q_second',
 							optionId: 'opt_b',
-							optionField: 'matrix_rows',
+							field: 'matrix_rows',
 						},
 					],
 				},
@@ -124,11 +117,11 @@ describe('Update Survey builder', () => {
 	it('merges translations for multiple questions and languages', async () => {
 		expect(
 			await build({
-				translationChanges: {
+				translations: {
 					change: [
-						{ edit: 'survey', locale: 'de-DE', text: { title: 'Titel' } },
-						{ edit: 'question', locale: 'de-DE', questionId: 'q_a', text: { question: 'Frage A' } },
-						{ edit: 'question', locale: 'de-DE', questionId: 'q_b', text: { question: 'Frage B' } },
+						{ op: 'survey', locale: 'de-DE', text: { title: 'Titel' } },
+						{ op: 'question', locale: 'de-DE', questionId: 'q_a', text: { question: 'Frage A' } },
+						{ op: 'question', locale: 'de-DE', questionId: 'q_b', text: { question: 'Frage B' } },
 					],
 				},
 			}),
@@ -142,14 +135,14 @@ describe('Update Survey builder', () => {
 	it('builds logic updates from the selected rule and drops stale target fields for end-survey', async () => {
 		expect(
 			await build({
-				logicChanges: {
+				logicRuleOperations: {
 					change: [
 						{
-							edit: 'update',
+							op: 'update',
 							ruleId: 'rule_a',
 							questionId: 'q_a',
 							value: 'yes',
-							ruleAction: 'end-survey',
+							action: 'end-survey',
 							targetQuestionId: 'q_stale',
 						},
 					],
@@ -181,7 +174,7 @@ describe('Update Survey builder', () => {
 		expect(
 			await build({
 				editInput: 'json',
-				questionChanges: { change: [{ edit: 'delete', questionId: 'q_a' }] },
+				questionOperations: { change: [{ op: 'delete', questionId: 'q_a' }] },
 			}),
 		).toEqual({ mode: 'manual' });
 	});
@@ -190,14 +183,14 @@ describe('Update Survey builder', () => {
 it('translates matrix labels through a flat row and merges them with question text', async () => {
 	expect(
 		await build({
-			translationChanges: {
+			translations: {
 				change: [
-					{ edit: 'question', locale: 'de-DE', questionId: 'q_a', text: { question: 'Matrix' } },
+					{ op: 'question', locale: 'de-DE', questionId: 'q_a', text: { question: 'Matrix' } },
 					{
-						edit: 'option',
+						op: 'option',
 						locale: 'de-DE',
 						questionId: 'q_a',
-						optionField: 'matrix_columns',
+						field: 'matrix_columns',
 						optionId: 'opt_a',
 						label: 'Gut',
 					},
@@ -213,10 +206,10 @@ it('translates matrix labels through a flat row and merges them with question te
 it('rejects conflicting translations instead of silently overwriting a row', async () => {
 	await expect(
 		build({
-			translationChanges: {
+			translations: {
 				change: [
-					{ edit: 'survey', locale: 'de-DE', text: { title: 'First' } },
-					{ edit: 'survey', locale: 'de-DE', text: { title: 'Second' } },
+					{ op: 'survey', locale: 'de-DE', text: { title: 'First' } },
+					{ op: 'survey', locale: 'de-DE', text: { title: 'Second' } },
 				],
 			},
 		}),
@@ -228,7 +221,7 @@ it('loads options for the current row and its matrix axis, using the root survey
 			({
 				surveyId: { mode: 'id', value: '3f8d4b21-7a95-4c6e-89b1-2d5e7f1c9a34' },
 				'&questionId': 'q_b',
-				'&optionField': 'matrix_rows',
+				'&field': 'matrix_rows',
 				questionId: 'q_wrong',
 			})[name],
 	);
@@ -251,7 +244,7 @@ it('loads options for the current row and its matrix axis, using the root survey
 		{ name: '1. Row B', value: 'opt_b' },
 	]);
 	expect(read).toHaveBeenCalledWith('&questionId', undefined);
-	expect(read).toHaveBeenCalledWith('&optionField', undefined);
+	expect(read).toHaveBeenCalledWith('&field', undefined);
 	expect(read).toHaveBeenCalledWith('surveyId', { extractValue: true });
 });
 
@@ -273,27 +266,27 @@ describe('partial logic edits', () => {
 		},
 		{
 			ruleFields: ['action'],
-			ruleAction: 'skip-to',
+			action: 'skip-to',
 			targetQuestionId: 'q_new',
 			expected: { action: 'skip-to', target_question_id: 'q_new' },
 		},
 		{
 			ruleFields: ['action', 'target'],
-			ruleAction: 'end-survey',
+			action: 'end-survey',
 			targetQuestionId: 'q_stale',
 			expected: { action: 'end-survey' },
 		},
 	])('sends only selected properties: $ruleFields', async ({ expected, ...row }) => {
 		const body = await build({
-			logicChanges: {
+			logicRuleOperations: {
 				change: [
 					{
-						edit: 'update',
+						op: 'update',
 						ruleId: 'rule_a',
 						questionId: 'q_stale',
 						condition: 'equals',
 						value: 'stale',
-						ruleAction: 'show-question',
+						action: 'show-question',
 						targetQuestionId: 'q_stale',
 						...row,
 					},
@@ -309,10 +302,10 @@ describe('partial logic edits', () => {
 		{ ruleFields: [] },
 		{ ruleFields: ['unknown'] },
 		{ ruleFields: ['values'], value: [] },
-		{ ruleFields: ['action'], ruleAction: 'skip-to', targetQuestionId: '' },
+		{ ruleFields: ['action'], action: 'skip-to', targetQuestionId: '' },
 	])('rejects incomplete selections %j', async (row) => {
 		await expect(
-			build({ logicChanges: { change: [{ edit: 'update', ruleId: 'rule_a', ...row }] } }),
+			build({ logicRuleOperations: { change: [{ op: 'update', ruleId: 'rule_a', ...row }] } }),
 		).rejects.toThrow();
 	});
 });
@@ -353,15 +346,85 @@ it.each([false, true])(
 );
 
 describe('resource picker', () => {
-	it('offers Survey and Response only; the other edits live in the Update builder', () => {
+	// Questions, answer options, logic rules and translations stay inside the
+	// Update builder. The survey-mode objects are resources of their own,
+	// because their operations act on those objects rather than on the content.
+	it('offers no question, option or rule resource; those edits live in the Update builder', () => {
 		const resources = description.properties.filter((field) => field.name === 'resource');
 		expect(resources).toHaveLength(1);
 		expect(
 			resources[0].options?.map((option) => ('value' in option ? option.value : undefined)),
-		).toEqual(['response', 'survey']);
+		).toEqual(['folder', 'invitation', 'response', 'survey']);
 	});
 
 	it('opens a Survey Update on the builder', () => {
 		expect(context({}).getNodeParameter('editInput')).toBe('builder');
+	});
+});
+
+describe('question presence updates', () => {
+	it('clears compared values for is-not-set on a question source', async () => {
+		const result = await build({
+			logicRuleOperations: {
+				change: [
+					{
+						op: 'update',
+						ruleId: 'rule_a',
+						ruleFields: ['condition', 'values'],
+						sourceType: 'question',
+						condition: 'is-not-set',
+						value: ['stale'],
+						optionValues: ['stale'],
+					},
+				],
+			},
+		});
+		expect(result).toMatchObject({
+			logic_rule_operations: [
+				{ op: 'update', rule_id: 'rule_a', changes: { condition: 'is-not-set', values: [] } },
+			],
+		});
+		expect(JSON.stringify(result)).not.toContain('stale');
+	});
+});
+
+describe('URL source updates', () => {
+	it('switches the source and clears compared values for presence without sending the stale question', async () => {
+		const result = await build({
+			logicRuleOperations: {
+				change: [
+					{
+						op: 'update',
+						ruleId: 'rule_a',
+						ruleFields: ['question', 'condition', 'values', 'action'],
+						sourceType: 'url',
+						urlParam: 'segment',
+						questionId: 'q_stale',
+						condition: 'is-set',
+						value: ['stale'],
+						optionValues: ['stale'],
+						action: 'show-page',
+						targetPageId: 'page_a',
+						targetQuestionId: 'q_stale',
+					},
+				],
+			},
+		});
+		expect(result).toMatchObject({
+			logic_rule_operations: [
+				{
+					op: 'update',
+					rule_id: 'rule_a',
+					changes: {
+						url_param: 'segment',
+						condition: 'is-set',
+						values: [],
+						action: 'show-page',
+						target_page_id: 'page_a',
+					},
+				},
+			],
+		});
+		expect(JSON.stringify(result)).not.toContain('q_stale');
 	});
 });

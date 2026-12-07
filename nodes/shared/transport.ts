@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
 	NodeOperationError,
 	type IDataObject,
+	type IExecuteSingleFunctions,
 	type IHookFunctions,
 	type IHttpRequestMethods,
 	type IHttpRequestOptions,
@@ -13,7 +14,11 @@ import { credentialTypeFor, REST_BASE_URL } from './constants';
 import { readChoice } from './parameters';
 
 /** Contexts from which the programmatic helper below may be called. */
-export type EmpirioRequestContext = IHookFunctions | ILoadOptionsFunctions | IWebhookFunctions;
+export type EmpirioRequestContext =
+	| IExecuteSingleFunctions
+	| IHookFunctions
+	| ILoadOptionsFunctions
+	| IWebhookFunctions;
 
 /**
  * Unwrap the REST v1 response envelope.
@@ -37,11 +42,19 @@ export function unwrapEnvelope(response: unknown): IDataObject {
 	return body;
 }
 
+/** The REST base URL a credential names, without a trailing slash. */
+export function restBaseUrl(credentials: IDataObject): string {
+	return typeof credentials.baseUrl === 'string' && credentials.baseUrl.length > 0
+		? credentials.baseUrl.replace(/\/+$/, '')
+		: REST_BASE_URL;
+}
+
 /**
  * Perform an authenticated request against the empirio.ai REST API.
  *
  * Used by the trigger node's webhook lifecycle and by the option loaders. The
- * action node routes its requests declaratively and does not go through here.
+ * action node routes its requests declaratively and does not go through here;
+ * its one custom operation (`InvitationCreate.ts`) shares {@link restBaseUrl}.
  */
 export async function empirioApiRequest(
 	this: EmpirioRequestContext,
@@ -67,11 +80,7 @@ export async function empirioApiRequest(
 	// two halves of the package disagree about where the API lives: the trigger
 	// would register its webhook against the default host while the operations
 	// talk to the one the credential names.
-	const credentials = await this.getCredentials(credentialType);
-	const baseUrl =
-		typeof credentials.baseUrl === 'string' && credentials.baseUrl.length > 0
-			? credentials.baseUrl.replace(/\/+$/, '')
-			: REST_BASE_URL;
+	const baseUrl = restBaseUrl(await this.getCredentials(credentialType));
 
 	const headers: IDataObject = { Accept: 'application/json', 'X-Empirio-Client': 'n8n' };
 	if (method !== 'GET') {

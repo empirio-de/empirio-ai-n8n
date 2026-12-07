@@ -1,7 +1,7 @@
 {
   "name": "@empirio-ai/n8n-nodes-empirio-ai",
-  "version": "0.3.0",
-  "description": "n8n community nodes for empirio.ai: build, publish and analyse surveys, and trigger workflows on every new survey response.",
+  "version": "0.4.0",
+  "description": "n8n community nodes for empirio.ai: build, publish and analyze surveys, and trigger workflows on every new survey response.",
   "license": "MIT",
   "publishConfig": {
     "access": "public"
@@ -66,12 +66,13 @@
     "n8n-workflow": "*"
   },
   "devDependencies": {
-    "@n8n/node-cli": "0.45.3",
-    "@types/node": "22.19.17",
-    "eslint": "9.39.4",
-    "prettier": "3.9.6",
-    "release-it": "21.0.2",
-    "typescript": "5.9.3",
-    "vitest": "3.2.7"
+    "@n8n/node-cli": "0.54.2",
+    "@types/node": "26.6.5",
+    "eslint": "10.13.0",
+    "prettier": "3.9.10",
+    "release-it": "21.1.1",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "5.0.5",
+    "@typescript/native": "npm:typescript@^7.0.2"
   }
 }

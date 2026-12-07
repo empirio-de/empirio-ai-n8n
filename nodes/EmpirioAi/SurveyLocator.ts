@@ -33,7 +33,7 @@ export async function searchSurveys(
 
 		const pageSurveys = (page.surveys ?? []) as SurveySummary[];
 		surveys.push(...pageSurveys);
-		total = typeof page.total === 'number' ? page.total : surveys.length;
+		total = typeof page.total_count === 'number' ? page.total_count : surveys.length;
 		offset += SURVEY_PAGE_SIZE;
 
 		if (pageSurveys.length === 0) {
@@ -61,6 +61,12 @@ export async function searchSurveys(
 /**
  * Resource locator for a survey. Reused by every operation that addresses a
  * single survey, and by the trigger node.
+ *
+ * A dropdown loaded per survey depends on `surveyId.value`, never on bare
+ * `surveyId`: the editor joins the dependency values into one string to see
+ * whether to reload, and a locator value is an object that always joins to
+ * `[object Object]`, so picking another survey left the previous survey's
+ * questions in the list. n8n's own nodes address locators the same way.
  */
 export const surveyLocator: INodeProperties = {
 	displayName: 'Survey',
@@ -93,7 +99,7 @@ export const surveyLocator: INodeProperties = {
 					properties: {
 						regex:
 							'(?:.*\\/s\\/|.*[?&]id=)([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}).*',
-						errorMessage: 'Not a valid empirio survey URL',
+						errorMessage: 'Not a valid empirio.ai survey URL',
 					},
 				},
 			],

@@ -11,7 +11,7 @@ import { EmpirioAi } from '../nodes/EmpirioAi/EmpirioAi.node';
  * the API accepts selectively. Where a description names the wrong shape, or
  * names none, the author's guess is silently discarded behind a `200` — one
  * measured case wrote no translations and reported success, another dropped
- * `headline` and `buttonText` from a welcome page. Nothing in the node's
+ * `headline` and `customButtonText` from a welcome page. Nothing in the node's
  * behaviour can catch that, so the description is the fix, and it is pinned
  * here so it cannot quietly drift back.
  */
@@ -114,31 +114,43 @@ describe('Welcome Page and End Page', () => {
 	it.each(pages.filter((page) => page.option === 'welcomePage'))(
 		'offers exactly the welcome-page keys on $collection',
 		({ collection, option }) => {
-			expect(optionNames(collection, option)).toEqual(['description', 'enabled', 'title']);
+			expect(optionNames(collection, option)).toEqual([
+				'description',
+				'enabled',
+				'title',
+				'titleAlignment',
+			]);
 		},
 	);
 
 	it.each(pages.filter((page) => page.option === 'endPage'))(
 		'offers exactly the end-page keys on $collection',
 		({ collection, option }) => {
+			// The card's content, and its Settings dialog (`end_page.settings`).
 			expect(optionNames(collection, option)).toEqual([
-				'autoRedirect',
-				'buttonText',
-				'buttonUrl',
 				'description',
 				'enabled',
-				'redirectDelay',
-				'showButton',
+				'settings',
+				'title',
+				'titleAlignment',
+			]);
+			const dialog = (collectionOption(collection, option).options as INodeProperties[]).find(
+				(field) => field.name === 'settings',
+			)!;
+			expect(((dialog.options ?? []) as INodeProperties[]).map((field) => field.name).sort()).toEqual([
+				'buttonAction',
+				'customButtonText',
+				'customButtonUrl',
+				'redirectDelaySeconds',
 				'showDescription',
 				'showTitle',
-				'title',
 			]);
 		},
 	);
 
 	/**
-	 * The node spells these camelCase because its linter requires it; the API
-	 * takes snake_case. The mapping is stated once, in the `setSectionIntoBody`
+	 * The node spells these as the API keys in camelCase, as n8n's own nodes
+	 * name their parameters; the API takes snake_case. The mapping is stated once, in the `setSectionIntoBody`
 	 * call beside the fields — so what this checks is that nothing is left
 	 * unmapped, which would send the node's own spelling and be refused by name.
 	 */
@@ -150,11 +162,13 @@ describe('Welcome Page and End Page', () => {
 		// The mapping table is captured in the closure, so it is read back the
 		// only way it can be: by running the action and seeing what comes out.
 		const body: Record<string, unknown> = {};
-		const collected = Object.fromEntries(
-			optionNames(collection, option).map((name) => [name, 'probe']),
-		);
+		// The end page's Settings dialog is its own object; Button and Redirect, and
+		// what it shows, are pinned in tab-aligned-fields.test.ts.
+		const keys = optionNames(collection, option).filter((name) => name !== 'settings');
+		const collected: Record<string, unknown> = Object.fromEntries(keys.map((name) => [name, 'probe']));
+		if (option === 'endPage') collected.settings = { showTitle: 'probe', showDescription: 'probe' };
 		const context = {
-			getNodeParameter: () => collected,
+			getNodeParameter: (name: string, fallback?: unknown) => (name === 'mode' ? fallback : collected),
 			getNode: () => ({ name: 'test' }),
 		};
 		const requestOptions = { body } as never;
@@ -168,21 +182,23 @@ describe('Welcome Page and End Page', () => {
 			.call(context, requestOptions)
 			.then((result: { body: Record<string, Record<string, unknown>> }) => {
 				const section = option === 'welcomePage' ? 'welcome_page' : 'end_page';
-				expect(Object.keys(result.body[section])).toHaveLength(
-					optionNames(collection, option).length,
-				);
+				const sent = result.body[section];
+				const dialog = (sent.settings ?? {}) as Record<string, unknown>;
+				expect(Object.keys(sent).filter((key) => key !== 'settings')).toHaveLength(keys.length);
+				expect(Object.keys(dialog)).toHaveLength(option === 'endPage' ? 2 : 0);
 				// Every key that reaches the API is snake_case, never the node's own.
-				for (const key of Object.keys(result.body[section])) {
+				for (const key of [...Object.keys(sent), ...Object.keys(dialog)]) {
 					expect(key).toMatch(/^[a-z][a-z_]*$/);
 				}
 			});
 	});
 });
 
-describe('Master Locale', () => {
-	const field = collectionOption('additionalFields', 'masterLocale');
+describe('Participation Language', () => {
+	const language = (collectionOption('additionalFields', 'settings').options as INodeProperties[]).find(field => field.name === 'language')!;
+	const field = (language.options as INodeProperties[]).find(field => field.name === 'masterLocale')!;
 
-	it('offers the account default and every supported locale as English dropdown options', () => {
+	it('offers automatic language and every supported locale as English dropdown options', () => {
 		expect(field.type).toBe('options');
 		expect(field.default).toBe('');
 		expect(
@@ -191,7 +207,7 @@ describe('Master Locale', () => {
 				value,
 			})),
 		).toEqual([
-			{ name: 'Use Account Default', value: '' },
+			{ name: 'Automatic', value: '' },
 			{ name: 'English (United States)', value: 'en-US' },
 			{ name: 'English (United Kingdom)', value: 'en-GB' },
 			{ name: 'German (Germany)', value: 'de-DE' },
@@ -201,6 +217,19 @@ describe('Master Locale', () => {
 			{ name: 'Spanish', value: 'es-ES' },
 			{ name: 'Italian', value: 'it-IT' },
 			{ name: 'Dutch', value: 'nl-NL' },
+			{ name: 'Turkish', value: 'tr-TR' },
+			{ name: 'Greek', value: 'el-GR' },
+			{ name: 'Finnish', value: 'fi-FI' },
+			{ name: 'Swedish', value: 'sv-SE' },
+			{ name: 'Norwegian (Bokmål)', value: 'nb-NO' },
+			{ name: 'Danish', value: 'da-DK' },
+			{ name: 'Polish', value: 'pl-PL' },
+			{ name: 'Portuguese (Portugal)', value: 'pt-PT' },
+			{ name: 'Czech', value: 'cs-CZ' },
+			{ name: 'Hungarian', value: 'hu-HU' },
+			{ name: 'Romanian', value: 'ro-RO' },
+			{ name: 'Ukrainian', value: 'uk-UA' },
+			{ name: 'Arabic', value: 'ar-SA' },
 		]);
 	});
 });
@@ -212,7 +241,7 @@ describe('Master Locale', () => {
  * set on a *different* node — the `Get Many` that produced the row numbers —
  * and no code can check that agreement: n8n gives a node no way to read another
  * node's parameters. Measured with nothing checking it: a `Get Many` filtered by
- * `Date To` listed three responses, a delete fed its `row_no` for row 1 answered
+ * `Date To` listed three responses, a delete fed its `row_number` for row 1 answered
  * `200 deleted_count: 1`, and the participation it removed was the newest
  * response in the survey — one the filter had kept out of the list. So the
  * description is the whole of the safeguard here, exactly as it is for the JSON
@@ -252,7 +281,7 @@ describe('Selected Rows filters', () => {
 	});
 
 	/**
-	 * `row_no` is newest-first under either sort order, so `Order` is *not* one
+	 * `row_number` is newest-first under either sort order, so `Order` is *not* one
 	 * of the values that has to be repeated. Saying so is what stops a careful
 	 * reader adding a fourth filter that does not exist on this operation.
 	 */
@@ -346,7 +375,7 @@ describe('Selected Rows filters', () => {
 	 * already been argued out in a comment could not communicate.
 	 */
 	it('reads Selected Rows as the opt-in and Response IDs as the default', () => {
-		const options = (field('deleteMode').options ?? []) as INodePropertyOptions[];
+		const options = (field('selection').options ?? []) as INodePropertyOptions[];
 		const optionText = (value: string) =>
 			String(options.find((option) => option.value === value)?.description ?? '');
 
@@ -355,6 +384,6 @@ describe('Selected Rows filters', () => {
 		// opted into and where it is unsuitable.
 		expect(optionText('rows')).toMatch(/unattended|watching/i);
 		expect(optionText('ids')).toMatch(/\bthe default\b/i);
-		expect(String(field('deleteMode').description)).toMatch(/"Response IDs" is the default/);
+		expect(String(field('selection').description)).toMatch(/"Response IDs" is the default/);
 	});
 });

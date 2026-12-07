@@ -2,7 +2,8 @@ import type { IHttpRequestOptions, INodeProperties, PreSendAction } from 'n8n-wo
 import { describe, expect, it } from 'vitest';
 
 import { EmpirioAi } from '../nodes/EmpirioAi/EmpirioAi.node';
-import { visibleFields } from './helpers';
+import { searchSurveys } from '../nodes/EmpirioAi/SurveyLocator';
+import { createMockContext, visibleFields } from './helpers';
 
 /**
  * The survey ID is interpolated into the path of all but two operations, so an
@@ -17,6 +18,26 @@ import { visibleFields } from './helpers';
  */
 
 const { properties } = new EmpirioAi().description;
+
+it('loads every survey dropdown page using total_count', async () => {
+	const surveys = Array.from({ length: 101 }, (_, index) => ({
+		id: `survey-${index}`,
+		title: `Survey ${index}`,
+		is_published: true,
+	}));
+	const { context, requests } = createMockContext({
+		respond: ({ options }) => ({
+			ok: true,
+			data: {
+				surveys: surveys.slice(Number(options.qs?.offset), Number(options.qs?.offset) + 100),
+				total_count: surveys.length,
+			},
+		}),
+	});
+	const result = await searchSurveys.call(context);
+	expect(result.results).toHaveLength(101);
+	expect(requests.map(({ options }) => options.qs?.offset)).toEqual([0, 100]);
+});
 
 /** The `Survey` locator as it is displayed for one operation. */
 function surveyLocatorField(parameters: Record<string, unknown>): INodeProperties {
@@ -167,5 +188,41 @@ describe('survey locator guard', () => {
 				},
 			),
 		).resolves.toBeDefined();
+	});
+});
+
+/**
+ * The editor reloads a dropdown when the values its `loadOptionsDependsOn`
+ * names, joined into one string, change. The locator's value is an object, so
+ * a bare `surveyId` always joined to `[object Object]` and switching surveys
+ * left the previous survey's questions in every dropdown. Walks the whole
+ * description, fixedCollection rows included, so a new field cannot slip back.
+ */
+describe('dropdowns loaded per survey', () => {
+	const GLOBAL_LOADERS = new Set(['getFolders', 'getFolderFilters', 'getTimeZones']);
+
+	function loadedFields(fields: readonly unknown[]): INodeProperties[] {
+		return fields.flatMap((entry) => {
+			const field = entry as INodeProperties & { values?: unknown[] };
+			const nested = [...((field.options as unknown[]) ?? []), ...(field.values ?? [])];
+			const own = field.typeOptions?.loadOptionsMethod ? [field] : [];
+			return [...own, ...loadedFields(nested)];
+		});
+	}
+
+	const perSurvey = loadedFields(properties).filter(
+		(field) => !GLOBAL_LOADERS.has(String(field.typeOptions?.loadOptionsMethod)),
+	);
+
+	it('finds the dropdowns', () => {
+		expect(perSurvey.length).toBeGreaterThan(20);
+	});
+
+	it('makes every one of them reload when the selected survey changes', () => {
+		for (const field of perSurvey) {
+			const dependsOn = field.typeOptions?.loadOptionsDependsOn ?? [];
+			expect(dependsOn, field.name).toContain('surveyId.value');
+			expect(dependsOn, field.name).not.toContain('surveyId');
+		}
 	});
 });
